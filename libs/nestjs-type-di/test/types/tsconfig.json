@@ -1,0 +1,11 @@
+{
+  "extends": "../../../../tsconfig.json",
+  "compilerOptions": {
+    "baseUrl": ".",
+    "paths": {
+      "nestjs-type-di": ["../../src/index.ts"]
+    },
+    "noEmit": true
+  },
+  "include": ["."]
+}

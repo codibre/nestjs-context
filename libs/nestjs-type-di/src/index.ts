@@ -57,9 +57,33 @@ export interface FactoryProvider<
 	readonly inject: I;
 }
 
-/** Element allowed in `providers`: a token class or a useFactory descriptor. */
+/**
+ * Element allowed in `providers`. Supported forms (NestJS provider shapes,
+ * type-only — tokens are classes):
+ * - a bare token class (`providers: [Repo]`) — its constructor is validated;
+ * - `{ provide, useClass }` — the `useClass` constructor is validated and its
+ *   instance is made available under the token;
+ * - `{ provide, useValue }` — accepted, NOT validated (a literal value has no
+ *   dependencies to check); the token becomes available;
+ * - `{ provide, useExisting }` — the target token must be resolvable in the
+ *   module; the token is aliased to the target;
+ * - `{ provide, useFactory, inject }` — `inject` is validated like constructor
+ *   parameters and positionally matched against the factory parameters.
+ */
 export type ProviderEl =
 	| AnyClass
+	| {
+			readonly provide: AnyClass;
+			readonly useClass: AnyClass;
+	  }
+	| {
+			readonly provide: AnyClass;
+			readonly useValue: unknown;
+	  }
+	| {
+			readonly provide: AnyClass;
+			readonly useExisting: AnyClass;
+	  }
 	| {
 			readonly provide: AnyClass;
 			readonly useFactory: (...args: any[]) => any;
@@ -119,17 +143,43 @@ export type IsIgnored<H> =
 
 /* ========== what a module can resolve ========== */
 
-/** Instance type produced by a provider element (class or factory descriptor). */
+/**
+ * Instance type produced by a provider element and added to the module's
+ * available set: a bare class or a `useFactory`/`useValue` descriptor
+ * contributes its `provide` token's instance; `useClass` contributes the
+ * implementation's instance; `useExisting` contributes the token's instance
+ * (so the target's own availability is still required, not self-satisfied).
+ */
 export type ProviderInstance<X> = X extends AnyClass
 	? InstanceType<X>
 	: X extends {
-				readonly provide: infer C;
-				readonly useFactory: (...args: any[]) => any;
+				readonly useClass: infer Impl;
 		  }
-		? C extends AnyClass
-			? InstanceType<C>
+		? Impl extends AnyClass
+			? InstanceType<Impl>
 			: never
-		: never;
+		: X extends {
+					readonly provide: infer C;
+					readonly useExisting: AnyClass;
+			  }
+			? C extends AnyClass
+				? InstanceType<C>
+				: never
+			: X extends {
+						readonly provide: infer C;
+						readonly useFactory: (...args: any[]) => any;
+				  }
+				? C extends AnyClass
+					? InstanceType<C>
+					: never
+				: X extends {
+							readonly provide: infer C;
+							readonly useValue: unknown;
+					  }
+					? C extends AnyClass
+						? InstanceType<C>
+						: never
+					: never;
 
 type ProviderInstances<P extends readonly unknown[]> = P extends readonly [
 	infer H,
@@ -252,13 +302,25 @@ type FactoryMissing<
 
 type ProviderMissing<X, Avail> = X extends AnyClass
 	? MissingFor<X, Avail>
-	: X extends { readonly useFactory: infer F; readonly inject: infer I }
-		? F extends (...args: any[]) => any
-			? I extends readonly AnyClass[]
-				? FactoryMissing<F, I, Avail>
-				: never
+	: X extends { readonly useClass: infer Impl }
+		? Impl extends AnyClass
+			? MissingFor<Impl, Avail>
 			: never
-		: never;
+		: X extends { readonly useExisting: infer T }
+			? T extends AnyClass
+				? [Extract<Avail, InstanceType<T>>] extends [never]
+					? InstanceType<T>
+					: never
+				: never
+			: X extends { readonly useFactory: infer F; readonly inject: infer I }
+				? F extends (...args: any[]) => any
+					? I extends readonly AnyClass[]
+						? FactoryMissing<F, I, Avail>
+						: never
+					: never
+				: X extends { readonly useValue: unknown }
+					? never
+					: never;
 
 type MissingUnion<P extends readonly unknown[], Avail> = P extends readonly [
 	infer H,

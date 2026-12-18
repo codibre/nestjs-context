@@ -52,6 +52,34 @@ defineModule({ providers: [Repo], imports: [core] })
    like constructors: every `inject` entry must be resolvable, and `inject[i]`
    is positionally matched against `useFactory`'s i-th parameter.
 
+## Supported provider shapes
+
+`providers` accepts the NestJS provider shapes, type-only (tokens are classes):
+
+| Shape | Validation |
+| --- | --- |
+| `Repo` (bare class) | the constructor is validated |
+| `{ provide, useClass: Impl }` | `Impl`'s constructor is validated; its instance is available under the token |
+| `{ provide, useValue: v }` | **not validated** — a literal value has no dependencies; the token becomes available |
+| `{ provide, useExisting: Target }` | `Target` must be resolvable in the module; the token is aliased to it |
+| `{ provide, useFactory, inject }` | `inject` validated like constructor params + positional match against the factory |
+
+```ts
+defineModule({
+  providers: [
+    SystemClock,
+    { provide: DbClient, useClass: PgClient }, // PgClient's ctor validated
+    { provide: Config, useValue: loadConfig() }, // accepted, not checked
+    { provide: RepoAlias, useExisting: Repo }, // Repo must be resolvable
+    { provide: Repo, useFactory: makeRepo, inject: [DbClient, Clock] },
+  ],
+})
+```
+
+Async factories (`useFactory: async (...) => ...`) are covered by the same
+`inject` validation. `forwardRef`, `@Global()` and `@Optional()` are outside
+the v0 discipline (see Limitations).
+
 ## Ignored constructor parameters
 
 Constructor parameters whose type cannot serve as an injection symbol are

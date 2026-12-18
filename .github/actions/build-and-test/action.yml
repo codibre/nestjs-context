@@ -48,7 +48,12 @@ runs:
       shell: bash
       run: |
         # Create a hash from all package.json files and pnpm-lock.yaml
-        DEPS_HASH=$(find . -name "package.json" -o -name "pnpm-lock.yaml" | head -20 | xargs cat | sha256sum | cut -d' ' -f1)
+        # (node_modules pruned and NO head truncation: a truncated find
+        # makes the key insensitive to manifest changes deep in the tree,
+        # so a new workspace package can hit a stale cache whose
+        # node_modules predates it — generated configs then go missing
+        # and builds fail pointing at the consumer).
+        DEPS_HASH=$(find . -path '*/node_modules' -prune -o \( -name "package.json" -o -name "pnpm-lock.yaml" \) -print | sort | xargs cat | sha256sum | cut -d' ' -f1)
         echo "hash=$DEPS_HASH" >> $GITHUB_OUTPUT
         echo "Dependencies hash: $DEPS_HASH"
 

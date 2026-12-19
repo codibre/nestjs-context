@@ -90,7 +90,7 @@ jobs:
           HUSKY: 0
 
       - name: Install release-it
-        run: npm install -g release-it@21.0.2 @release-it/conventional-changelog@12.0.0
+        run: npm install -g release-it@21.0.2 @release-it/conventional-changelog@12.0.0 --ignore-scripts
 
       - name: Get OIDC Token
         id: oidc

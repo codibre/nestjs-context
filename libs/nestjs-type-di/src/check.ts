@@ -2,7 +2,7 @@
 
 import type { ImportedEffectiveExports } from './exports';
 import type { IsIgnored } from './ignored';
-import type { ProviderInstances } from './providers';
+import type { ProviderInstances, ProvidedTokens } from './providers';
 import type { AnyClass } from './tokens';
 
 /** Types resolvable while declaring a module: own providers + effective exports of imports. */
@@ -107,14 +107,42 @@ type MissingUnion<P extends readonly unknown[], Avail> = P extends readonly [
 	: never;
 
 /**
- * Intersects the module spec with an impossible type when dependencies are
- * missing, surfacing them at the call site as
- * `__ERRO_v0_dependencias_ausentes`. Internal: used by `defineModule`.
+ * Whether export element `H` is a token the module actually provides. Both
+ * assignability directions must hold, so exporting an implementation class or
+ * a base type of a provided subclass is rejected — only the provided token
+ * itself matches (structurally, like the rest of the checker).
+ */
+type ExportIsProvided<P extends readonly unknown[], H> = [
+	Extract<ProvidedTokens<P>, H>,
+] extends [never]
+	? false
+	: [Extract<H, ProvidedTokens<P>>] extends [never]
+		? false
+		: true;
+
+/** Elements of `E` that the module does not provide — phantom exports. */
+type MissingExports<
+	E extends readonly unknown[],
+	P extends readonly unknown[],
+> = E extends readonly [infer H, ...infer T]
+	? (ExportIsProvided<P, H> extends true ? never : H) | MissingExports<T, P>
+	: never;
+
+/**
+ * Intersects the module spec with impossible types when the declaration is
+ * invalid, surfacing the problems at the call site as
+ * `__ERRO_v0_dependencias_ausentes` (unresolvable constructor/`inject`
+ * params) and `__ERRO_v0_exports_nao_provididos` (`exports` elements that
+ * the module does not provide). Both channels can fire together.
+ * Internal: used by `defineModule`.
  */
 export type AssertModule<
 	P extends readonly unknown[],
+	E extends readonly unknown[],
 	I extends readonly unknown[],
-> =
-	MissingUnion<P, AvailableFor<P, I>> extends never
+> = (MissingUnion<P, AvailableFor<P, I>> extends never
+	? unknown
+	: { __ERRO_v0_dependencias_ausentes: MissingUnion<P, AvailableFor<P, I>> }) &
+	(MissingExports<E, P> extends never
 		? unknown
-		: { __ERRO_v0_dependencias_ausentes: MissingUnion<P, AvailableFor<P, I>> };
+		: { __ERRO_v0_exports_nao_provididos: MissingExports<E, P> });

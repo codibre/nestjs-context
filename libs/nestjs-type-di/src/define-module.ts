@@ -21,7 +21,7 @@ export function defineModule<
 		exports?: E;
 		reexports?: R;
 		imports?: I;
-	} & AssertModule<P, I>,
+	} & AssertModule<P, E, I>,
 ): ModuleDecl<P, E, R> {
 	return spec as unknown as ModuleDecl<P, E, R>;
 }

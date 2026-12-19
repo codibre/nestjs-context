@@ -16,6 +16,11 @@ every declared provider** is resolvable:
 - provided in the same module, or
 - exported (directly or through re-exports, **recursively**) by an imported module.
 
+It also rejects **phantom exports**: every `exports` element must be a token the
+module itself provides (a bare class in `providers`, or a descriptor's `provide`).
+Other modules' providers travel exclusively through whole-module `reexports` —
+NestJS itself throws `UnknownExportException` at boot otherwise.
+
 ```ts
 import { defineModule } from 'nestjs-type-di'
 
@@ -45,10 +50,15 @@ defineModule({ providers: [Repo], imports: [core] })
 2. **`exports` must be declared explicitly.** The type system cannot derive what
    a module exports out of nothing — the `exports: [...]` array is that
    declaration.
-3. **`reexports` are expanded recursively.** A module that re-exports other
+3. **`exports` may only reference tokens the module provides.** A bare class in
+   `providers` is its own token; a descriptor contributes its `provide` token.
+   Exporting an implementation class, a base type of a provided subclass, or a
+   provider that only comes from an imported module is a compile error — those
+   providers are exposed exclusively through whole-module `reexports`.
+4. **`reexports` are expanded recursively.** A module that re-exports other
    modules surfaces their effective exports to whoever imports it, at any depth
    (diamond-shaped re-exports are deduplicated per path).
-4. **`useFactory` providers** (`{ provide, useFactory, inject }`) are validated
+5. **`useFactory` providers** (`{ provide, useFactory, inject }`) are validated
    like constructors: every `inject` entry must be resolvable, and `inject[i]`
    is positionally matched against `useFactory`'s i-th parameter.
 
@@ -124,6 +134,7 @@ forRoot([dbMod], importaArray(Logger)) // ❌ __ERRO_v0_requisitos_nao_exportado
 | Channel | Meaning |
 | --- | --- |
 | `__ERRO_v0_dependencias_ausentes` | a provider's constructor parameter (or a `useFactory` `inject` entry) is not resolvable in the module |
+| `__ERRO_v0_exports_nao_provididos` | an `exports` element that is not a token the module provides (phantom export) |
 | `__ERRO_v0_requisitos_nao_exportados` | `forRoot` requirements not covered by the modules' effective exports |
 | `FactoryInjectLongerThanParams` | a `useFactory` declares more `inject` entries than parameters |
 

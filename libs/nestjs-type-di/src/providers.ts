@@ -93,3 +93,19 @@ export type ProviderInstances<P extends readonly unknown[]> =
 	P extends readonly [infer H, ...infer T]
 		? ProviderInstance<H> | ProviderInstances<T>
 		: never;
+
+/**
+ * Union of the tokens a providers array actually provides: a bare class is
+ * its own token; a descriptor contributes its `provide` token. The checker
+ * uses this to validate `exports` — only provided tokens may be exported.
+ */
+export type ProvidedTokens<P extends readonly unknown[]> = P extends readonly [
+	infer H,
+	...infer T,
+]
+	? H extends AnyClass
+		? H | ProvidedTokens<T>
+		: H extends { readonly provide: infer Token }
+			? (Token extends AnyClass ? Token : never) | ProvidedTokens<T>
+			: ProvidedTokens<T>
+	: never;

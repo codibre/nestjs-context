@@ -238,6 +238,12 @@ importers:
         specifier: ^20.19.41
         version: 20.19.41
 
+  libs/nestjs-type-di:
+    devDependencies:
+      '@nestjs/common':
+        specifier: ^11.1.21
+        version: 11.1.21(reflect-metadata@0.2.2)(rxjs@7.8.2)
+
   libs/newrelic-nestjs-instrumentation:
     dependencies:
       '@nestjs/core':

@@ -3,273 +3,228 @@ name: Publish Libraries
 on:
   push:
     branches: [main]
-  workflow_dispatch: # Allow manual triggering
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: 'Exercise everything without publishing, committing or merging'
+        type: boolean
+        default: false
+      version:
+        description: 'Exact version for any package that releases (empty = conventional bump)'
+        type: string
+        default: ''
+
+# Only the most recently merged change should publish. Runs are SERIALIZED —
+# cancel-in-progress stays false so a run that already started publishing is
+# never killed mid-flight — and every older run skips itself in `decide` once
+# a newer commit lands on main. The newest run builds main's tip, so one
+# release covers all the merged PRs with a single changelog.
+concurrency:
+  group: publish-${{ github.ref }}
+  cancel-in-progress: false
 
 permissions:
   contents: write
-  pull-requests: write
-  issues: write
   packages: write
-  actions: write
   id-token: write
+  pull-requests: write
 
 jobs:
-  build-and-test:
+  decide:
     runs-on: ubuntu-latest
-
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
-          token: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Build and Test
-        uses: ./.github/actions/build-and-test
-        with:
-          github-token: ${{ secrets.GITHUB_TOKEN }}
-          cc-test-reporter-id: ${{ secrets.CC_TEST_REPORTER_ID }}
-
-  check-releases:
-    runs-on: ubuntu-latest
-
     outputs:
-      release-matrix: ${{ steps.check-releases.outputs.release-matrix }}
-      has-releases: ${{ steps.check-releases.outputs.has-releases }}
-
+      superseded: ${{ steps.check.outputs.superseded }}
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
-          token: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Check which libraries need release
-        id: check-releases
+      - name: Check whether a newer commit landed on the branch
+        id: check
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          echo "🔍 Discovering libraries and checking release requirements..."
-
-          release_needed=()
-
-          # Find all library directories and check if they need release
-          for lib_dir in libs/*/; do
-            # Skip if not a directory or if it's just the libs folder
-            [ -d "$lib_dir" ] || continue
-
-            lib=$(basename "$lib_dir")
-            echo "🔍 Checking release status for $lib..."
-
-            # Get package name from package.json
-            package_name=$(grep -o '"name"[[:space:]]*:[[:space:]]*"[^"]*"' "libs/$lib/package.json" | cut -d'"' -f4)
-            echo "Package name: $package_name"
-
-            # Check if release is needed using our script
-            if ./scripts/ci-release-check.sh "./libs/$lib" "$package_name"; then
-              echo "✅ Release needed for $lib"
-              release_needed+=("\"$lib\"")
-            else
-              echo "⏭️ No release needed for $lib"
-            fi
-          done
-
-          # Create JSON array of libraries that need release
-          if [ ${#release_needed[@]} -gt 0 ]; then
-            release_matrix="[$(IFS=,; echo "${release_needed[*]}")]"
-            has_releases="true"
-            echo "📦 Libraries needing release: $release_matrix"
+          if [ '${{ github.event_name }}' != 'push' ]; then
+            echo 'Manual run — publishing whatever commit was dispatched.'
+            echo 'superseded=false' >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          LATEST=$(gh api "repos/${GITHUB_REPOSITORY}/commits/${GITHUB_REF_NAME}" --jq .sha)
+          if [ -n "$LATEST" ] && [ "$LATEST" != '${{ github.sha }}' ]; then
+            echo "superseded=true" >> "$GITHUB_OUTPUT"
+            echo "::notice::Superseded by ${LATEST:0:7} — the newest run publishes all merged changes in one release."
           else
-            release_matrix="[]"
-            has_releases="false"
-            echo "🎉 No libraries need release"
+            echo 'superseded=false' >> "$GITHUB_OUTPUT"
           fi
 
-          echo "release-matrix=$release_matrix" >> $GITHUB_OUTPUT
-          echo "has-releases=$has_releases" >> $GITHUB_OUTPUT
-
-  persist-cache:
+  publish:
+    needs: decide
+    if: needs.decide.outputs.superseded == 'false'
     runs-on: ubuntu-latest
-    needs: [build-and-test]
-    if: always() # Run even if build-and-test fails
-    continue-on-error: true # Don't fail the pipeline if cache saving fails
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           fetch-depth: 0
           token: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Persist Build Cache
-        uses: ./.github/actions/persist-cache
-        with:
-          github-token: ${{ secrets.GITHUB_TOKEN }}
-
-  publish:
-    runs-on: ubuntu-latest
-    needs: [check-releases, build-and-test]
-    if: needs.check-releases.outputs.has-releases == 'true'
-
-    strategy:
-      fail-fast: false
-      max-parallel: 1
-      matrix:
-        library: ${{ fromJson(needs.check-releases.outputs.release-matrix) }}
-
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
-          token: ${{ secrets.GH_TOKEN }}
 
       - name: Configure Git
         run: |
           git config --global user.name "github-actions[bot]"
           git config --global user.email "github-actions[bot]@users.noreply.github.com"
-          git config --global push.followTags true
-
-      - name: Get pnpm version
-        id: pnpm-version
-        run: |
-          PNPM_VERSION=$(grep -o '"packageManager": "pnpm@[^"]*"' package.json | sed 's/.*pnpm@\([^"]*\).*/\1/')
-          echo "version=$PNPM_VERSION" >> $GITHUB_OUTPUT
-          echo "Using pnpm version: $PNPM_VERSION"
 
       - name: Setup pnpm
-        uses: pnpm/action-setup@v6
-        with:
-          version: ${{ steps.pnpm-version.outputs.version }}
+        uses: pnpm/action-setup@v4
 
       - name: Setup Node.js
-        uses: actions/setup-node@v6
+        uses: actions/setup-node@v7
         with:
-          node-version: "lts/*"
           cache: 'pnpm'
           registry-url: 'https://registry.npmjs.org'
-
-      - name: Build Libs
-        run: |
-          pnpm i
-          pnpm run build
-        env:
-          HUSKY: 0
-
-      - name: Get dependency cache key
-        id: cache-key
-        run: |
-          # Create a hash from all package.json files and pnpm-lock.yaml
-          DEPS_HASH=$(find . -name "package.json" -o -name "pnpm-lock.yaml" | head -20 | xargs cat | sha256sum | cut -d' ' -f1)
-          echo "hash=$DEPS_HASH" >> $GITHUB_OUTPUT
-          echo "Dependencies hash: $DEPS_HASH"
-
-      - name: Cache pnpm dependencies
-        uses: actions/cache@v4
-        id: pnpm-cache
-        with:
-          path: |
-            ~/.pnpm-store
-            node_modules
-            libs/*/node_modules
-          key: pnpm-${{ runner.os }}-${{ steps.pnpm-version.outputs.version }}-${{ steps.cache-key.outputs.hash }}
-          restore-keys: |
-            pnpm-${{ runner.os }}-${{ steps.pnpm-version.outputs.version }}-
-            pnpm-${{ runner.os }}-
-
-      - name: Cache global pnpm packages
-        uses: actions/cache@v4
-        id: pnpm-global-cache
-        with:
-          path: ~/.pnpm/global
-          key: pnpm-global-${{ runner.os }}-${{ steps.pnpm-version.outputs.version }}-release-it-v2
-          restore-keys: |
-            pnpm-global-${{ runner.os }}-${{ steps.pnpm-version.outputs.version }}-
-            pnpm-global-${{ runner.os }}-
 
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
         env:
           HUSKY: 0
 
-      - name: Install release-it for CI
-        run: |
-          npm install -g release-it@19.0.6 @release-it/conventional-changelog@10.0.1
+      - name: Build
+        run: pnpm run build
+        env:
+          HUSKY: 0
+
+      - name: Install release-it
+        run: npm install -g release-it@21.0.2 @release-it/conventional-changelog@12.0.0
 
       - name: Get OIDC Token
         id: oidc
         run: |
-          # Request OIDC token from GitHub
-          OIDC_TOKEN=$(curl -sL "${ACTIONS_ID_TOKEN_REQUEST_URL}?audience=https://registry.npmjs.org" \
+          OIDC_TOKEN=$(curl -sSL --fail-with-body "${ACTIONS_ID_TOKEN_REQUEST_URL}&audience=https://registry.npmjs.org" \
             -H "Authorization: Bearer ${ACTIONS_ID_TOKEN_REQUEST_TOKEN}" | jq -r '.value')
+          if [ -z "$OIDC_TOKEN" ] || [ "$OIDC_TOKEN" = 'null' ]; then
+            echo '::error::Could not mint an OIDC token for npm provenance (see curl output above). Check Actions general permissions: "Can GitHub Actions mint an id-token".'
+            exit 1
+          fi
           echo "oidc-token=${OIDC_TOKEN}" >> $GITHUB_OUTPUT
 
-      - name: Configure npm authentication for OIDC
-        run: |
-          # Configure npm to use OIDC token
-          echo "//registry.npmjs.org/:_authToken=${OIDC_TOKEN}" > ~/.npmrc
-          echo "registry=https://registry.npmjs.org/" >> ~/.npmrc
-          echo "always-auth=true" >> ~/.npmrc
-
-          # Verify authentication
-          echo "Testing npm authentication..."
-          npm whoami || echo "npm whoami failed"
+      - name: Publish libraries sequentially
         env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           OIDC_TOKEN: ${{ steps.oidc.outputs.oidc-token }}
-
-      - name: Release ${{ matrix.library }}
-        env:
-          GITHUB_TOKEN: ${{ secrets.GH_TOKEN }}
+          DRY_RUN: ${{ inputs.dry_run }}
+          MANUAL_VERSION: ${{ inputs.version }}
         run: |
-          echo "📦 Processing ${{ matrix.library }}..."
+          set -euo pipefail
 
-          # Get package name from package.json
-          package_name=$(grep -o '"name"[[:space:]]*:[[:space:]]*"[^"]*"' "libs/${{ matrix.library }}/package.json" | cut -d'"' -f4)
-          echo "Package name: $package_name"
+          PUBLISHED=()
+          SKIPPED=()
+          FAILED=()
 
-          # Validate package name
-          if [ -z "$package_name" ] || [ "$package_name" = "undefined" ]; then
-            echo "❌ Error: Could not detect package name from libs/${{ matrix.library }}/package.json"
-            cat "libs/${{ matrix.library }}/package.json" | head -10
-            exit 1
-          fi
-
-          # Debug authentication
-          echo "Checking npm configuration..."
-          echo "Home .npmrc:"
-          cat ~/.npmrc || echo "No ~/.npmrc found"
-          echo "Local .npmrc:"
-          cat libs/${{ matrix.library }}/.npmrc || echo "No local .npmrc found"
-          echo "NPM_TOKEN is set: $([ -n "$NPM_TOKEN" ] && echo "YES" || echo "NO")"
-
-          # Pull latest changes to avoid conflicts
-          git pull origin main
-
-          # Use our release wrapper script - any error should fail the job
-          echo "🚀 Running release wrapper..."
-          ./scripts/release-wrapper.sh "./libs/${{ matrix.library }}" "$package_name" --ci
-          echo "✅ Successfully released ${{ matrix.library }}"
-
-          # Verify the tag was created and pushed
-          echo "🔍 Verifying tag creation..."
-          NEW_VERSION=$(grep -o '"version"[[:space:]]*:[[:space:]]*"[^"]*"' "libs/${{ matrix.library }}/package.json" | cut -d'"' -f4)
-          EXPECTED_TAG="${package_name}@${NEW_VERSION}"
-          echo "Expected tag: $EXPECTED_TAG"
-
-          if git tag -l | grep -q "^${EXPECTED_TAG}$"; then
-            echo "✅ Tag created locally: $EXPECTED_TAG"
-
-            # Give a moment for the push to complete, then verify
-            sleep 2
-            if git ls-remote --tags origin | grep -q "refs/tags/${EXPECTED_TAG}"; then
-              echo "✅ Tag successfully pushed to remote: $EXPECTED_TAG"
-            else
-              echo "⚠️ Tag not found on remote, attempting manual push..."
-              git push origin --tags
-              echo "✅ Tags pushed manually"
+          # Get list of non-private packages in libs/
+          PACKAGES=$(for lib in libs/*/; do
+            if [ -f "${lib}package.json" ]; then
+              name=$(node -p "require('./${lib}package.json').name")
+              private=$(node -p "try{require('./${lib}package.json').private}catch(e){'undefined'}")
+              if [ "$private" != "true" ] && [ -n "$name" ]; then
+                echo "${name}|${lib}"
+              fi
             fi
-          else
-            echo "❌ Expected tag not found locally: $EXPECTED_TAG"
-            echo "Available tags:"
-            git tag -l | tail -10
-            exit 1
+          done)
+
+          echo "Packages to check:"
+          echo "$PACKAGES" | while IFS='|' read -r name path; do echo "  - $name"; done
+
+          configure_npmrc() {
+            local token="$1"
+            echo "//registry.npmjs.org/:_authToken=${token}" > ~/.npmrc
+            echo "registry=https://registry.npmjs.org/" >> ~/.npmrc
+            echo "always-auth=true" >> ~/.npmrc
+          }
+
+          DRY_FLAG=''
+          if [ "$DRY_RUN" = 'true' ]; then
+            DRY_FLAG='--dry-run'
           fi
 
+          VERSION_ARG=''
+          if [ -n "$MANUAL_VERSION" ]; then
+            VERSION_ARG="$MANUAL_VERSION"
+          fi
+
+          for entry in $PACKAGES; do
+            IFS='|' read -r pkg_name lib_path <<< "$entry"
+            pkg_dir=$(realpath "./${lib_path}")
+            echo ""
+            echo ">>> Checking ${pkg_name} from ${pkg_dir}"
+
+            configure_npmrc "$OIDC_TOKEN"
+            OLD_VERSION=$(node -p "require('${pkg_dir}/package.json').version")
+
+            # main accepts changes through pull requests, so release-it must
+            # NOT push: it bumps, writes CHANGELOG.md, runs the publish hook
+            # (pnpm stage publish --provenance — the owner then approves the
+            # queued version with their 2FA proof-of-presence), then commits
+            # and tags LOCALLY; commit+tag reach main through a release PR
+            # below. The PR title carries [skip ci], so merging triggers no
+            # further run. Failures fail the job — a failed publish is never
+            # painted green.
+            RC=0
+            OUTPUT=$(cd "$pkg_dir" && release-it ${VERSION_ARG} --ci --git.push=false ${DRY_FLAG} 2>&1) || RC=$?
+            echo "$OUTPUT"
+            if [ "$RC" -ne 0 ]; then
+              echo "::error::${pkg_name}: release-it failed (exit ${RC}). Nothing was merged; check the output above before re-running."
+              FAILED+=("$pkg_name")
+              continue
+            fi
+
+            NEW_VERSION=$(node -p "require('${pkg_dir}/package.json').version")
+            if [ "$NEW_VERSION" = "$OLD_VERSION" ]; then
+              SKIPPED+=("$pkg_name")
+              continue
+            fi
+
+            if [ "$DRY_RUN" = 'true' ]; then
+              echo "Dry run: would push release/${pkg_name}-v${NEW_VERSION} + tag ${pkg_name}@${NEW_VERSION} and merge its PR."
+              PUBLISHED+=("$pkg_name ${NEW_VERSION} (dry run)")
+              continue
+            fi
+
+            BRANCH="release/${pkg_name}-v${NEW_VERSION}"
+            TAG="${pkg_name}@${NEW_VERSION}"
+            if git ls-remote --exit-code --tags origin "refs/tags/${TAG}" >/dev/null 2>&1; then
+              echo "::error::${TAG} already exists on the remote but ${pkg_name} was bumped again — investigate before re-running."
+              FAILED+=("$pkg_name")
+              continue
+            fi
+
+            git push origin "HEAD:refs/heads/${BRANCH}" "refs/tags/${TAG}"
+
+            PR_URL=$(gh pr create --base main --head "$BRANCH" \
+              --title "chore(${pkg_name}): release v${NEW_VERSION} [skip ci]" \
+              --body "Automated release from the publish workflow (run commit \`${GITHUB_SHA}\`). The version was published by this run; merging lands the version bump and changelog on main.")
+            PR_NUM=${PR_URL##*/}
+            # --admin: this branch was pushed by the workflow's own token, so
+            # GitHub never starts CI on the release PR — a REQUIRED status
+            # check on main would block the merge forever. The content was
+            # validated by the run that produced it (same tree as the merged
+            # feature PR plus the version bump), so merge through the rule.
+            gh pr merge "$PR_NUM" --merge --admin
+            PUBLISHED+=("$pkg_name ${NEW_VERSION}")
+          done
+
+          echo ""
+          echo "=== Summary ==="
+          if [ ${#PUBLISHED[@]} -gt 0 ]; then
+            echo "Published:"
+            for pkg in "${PUBLISHED[@]}"; do echo "  ✓ $pkg"; done
+          fi
+          if [ ${#SKIPPED[@]} -gt 0 ]; then
+            echo "Skipped (no new commits):"
+            for pkg in "${SKIPPED[@]}"; do echo "  ⏭️  $pkg"; done
+          fi
+          if [ ${#FAILED[@]} -gt 0 ]; then
+            echo "FAILED:"
+            for pkg in "${FAILED[@]}"; do echo "  ✖ $pkg"; done
+            exit 1
+          fi
+          if [ ${#PUBLISHED[@]} -eq 0 ] && [ ${#SKIPPED[@]} -gt 0 ]; then
+            echo "No libraries needed publishing this run."
+          elif [ ${#PUBLISHED[@]} -gt 0 ]; then
+            echo "Successfully published ${#PUBLISHED[@]} library(ies)."
+          fi

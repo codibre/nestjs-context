@@ -38,6 +38,7 @@ export class ConsoleLogger extends Logger {
 }
 
 export class Repo {
+	readonly _marker = 'Repo';
 	constructor(
 		private db: DbClient,
 		private clock: Clock,
@@ -45,6 +46,7 @@ export class Repo {
 }
 
 export class Auth {
+	readonly _marker = 'Auth';
 	constructor(
 		private repo: Repo,
 		private log: Logger,

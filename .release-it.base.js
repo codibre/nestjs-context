@@ -21,9 +21,6 @@ if (!increment) {
 console.log(`[release-it] ${pkgName}: ${increment} bump (${tag || "full history"}..HEAD, path-scoped)`);
 
 // Shared configuration for every libs/* package.
-// NOTE: pkgName is interpolated LITERALLY (not via ${npm.name}) so the
-// conventional-changelog compare links stay valid — release-it variables are
-// not expanded by the changelog context builder and leak as %24%7Bnpm.name%7D.
 module.exports = {
   "$schema": "https://unpkg.com/release-it@19/schema/release-it.json",
   "git": {
@@ -33,8 +30,7 @@ module.exports = {
     "requireCleanWorkingDir": false,
     "commitsPath": ".",
     "push": true,
-    "pushRepo": "origin",
-    "requireCommits": false
+    "pushRepo": "origin"
   },
   "npm": {
     "publish": false,
@@ -44,7 +40,12 @@ module.exports = {
     "release": false
   },
   "hooks": {
-    "after:bump": "pnpm publish --no-git-checks --provenance"
+    // Staged publishing: CI queues the version (OIDC + provenance) and the
+    // owner approves it from the npm publish queue / `pnpm stage approve`
+    // with their 2FA proof-of-presence. Mirrors monorepo-utils. The registry
+    // still requires the package's Trusted Publisher to point at this repo's
+    // publish.yaml — that relationship is what authenticates the CI token.
+    "after:bump": "pnpm stage publish --no-git-checks --provenance"
   },
   "plugins": {
     "@release-it/conventional-changelog": {
@@ -62,7 +63,6 @@ module.exports = {
       "infile": "CHANGELOG.md",
       "ignoreRecommendedBump": false,
       "strictSemVer": true,
-      "skipOnEmpty": true,
       // Scope the RECOMMENDED BUMP to this directory: without it the plugin
       // feeds every commit in <lastTag>..HEAD to conventional-recommended-bump
       // and another subproject's BREAKING CHANGE forces a major here.

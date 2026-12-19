@@ -71,11 +71,6 @@
       ]
     },
     "//#config-loom": {
-      "inputs": [
-        "config-loom.yaml",
-        "config-loom.yml",
-        "pnpm-workspace.yaml"
-      ],
       "cache": false
     }
   }

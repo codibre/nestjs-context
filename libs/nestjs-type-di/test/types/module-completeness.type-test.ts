@@ -38,7 +38,9 @@ export class Selfish {
 		public db: DbClient,
 	) {}
 }
-export class Leaf {}
+export class Leaf {
+	readonly _marker = 'Leaf';
+}
 export const ok4 = defineModule({ providers: [Selfish, Leaf, PgClient] });
 
 /* ❌ DbClient e Clock não providos nem importados */

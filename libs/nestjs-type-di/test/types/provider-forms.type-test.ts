@@ -8,8 +8,7 @@ abstract class CacheClient {
 }
 
 class RedisCache extends CacheClient {
-	get(key: string): unknown {
-		void key;
+	get(_key: string): unknown {
 		return null;
 	}
 }
@@ -18,9 +17,13 @@ class CacheService {
 	constructor(private readonly cache: CacheClient) {}
 }
 
-class ConfigToken {}
+class ConfigToken {
+	readonly _marker = 'ConfigToken';
+}
 
-class RepoAliasToken {}
+class RepoAliasToken {
+	readonly _marker = 'RepoAliasToken';
+}
 
 class NeedsMissing {
 	constructor(private readonly db: DbClient) {}

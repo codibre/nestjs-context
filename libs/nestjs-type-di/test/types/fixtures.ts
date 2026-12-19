@@ -22,8 +22,7 @@ export abstract class DbClient {
 }
 
 export class PgClient extends DbClient {
-	query(sql: string): unknown {
-		void sql;
+	query(_sql: string): unknown {
 		return null;
 	}
 }

@@ -120,9 +120,7 @@ class OrdersController {
 
 	@Get()
 	list(): boolean {
-		void this.repo;
-		void this.auth;
-		return true;
+		return Boolean(this.repo) && Boolean(this.auth);
 	}
 }
 
@@ -206,12 +204,13 @@ const disciplineBroken = defineModule({
 	providers: [ServiceWithUnregisteredInterface],
 });
 
-/* the broken declarations are compile-time-only; reference them so lint sees usage */
-void authBroken;
-void repoBroken;
-void authOfBrokenRepo;
-void repoViaLite;
-void securityBroken;
-void rootBroken;
-void disciplineBroken;
-void apiModule;
+/* compile-time-only declarations; exported so lint sees usage */
+export {
+	apiModule,
+	authBroken,
+	authOfBrokenRepo,
+	repoViaLite,
+	securityBroken,
+	rootBroken,
+	disciplineBroken,
+};

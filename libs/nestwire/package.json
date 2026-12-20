@@ -28,7 +28,7 @@
     "prebuild": "rimraf dist",
     "build": "nest build",
     "test": "pnpm run typecheck && jest --runInBand",
-    "test:cov": "pnpm run typecheck",
+    "test:cov": "pnpm run build && jest --runInBand --coverage && pnpm run test:e2e && pnpm run test:e2e:ts7",
     "test:e2e": "node scripts/e2e-plugin.mjs",
     "test:e2e:ts7": "node scripts/e2e-ts7.mjs",
     "typecheck": "tsc -p tsconfig.build.json --noEmit",

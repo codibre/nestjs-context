@@ -76,6 +76,8 @@ compile time.
 
 ## IDE setup
 
+Add the plugin to your project's `tsconfig.json`:
+
 ```json
 {
 	"compilerOptions": {

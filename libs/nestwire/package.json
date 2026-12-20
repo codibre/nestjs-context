@@ -1,7 +1,7 @@
 {
   "name": "nestwire",
   "version": "0.1.0",
-  "description": "DI analysis for NestJS-style modules: build-time analyzer and tsserver plugin that report dependencies a module's providers cannot resolve.",
+  "description": "Turns NestJS bootstrap errors into compile-time errors — a tsserver plugin and build-time analyzer mirroring NestJS's DI validation.",
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
   "exports": {

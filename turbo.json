@@ -71,18 +71,7 @@
       ]
     },
     "//#config-loom": {
-      "inputs": [
-        "config-loom.yaml",
-        "config-loom.yml",
-        "pnpm-workspace.yaml"
-      ],
-      "outputs": [
-        "libs/**/eslint.config.mjs",
-        "libs/**/jest.config.js",
-        "libs/**/tsconfig.build.json",
-        "libs/**/tsconfig.json"
-      ],
-      "cache": true
+      "cache": false
     }
   }
 }

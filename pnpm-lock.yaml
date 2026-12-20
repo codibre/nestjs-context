@@ -405,6 +405,21 @@ importers:
         specifier: ^20.19.41
         version: 20.19.41
 
+  libs/nestwire:
+    devDependencies:
+      '@nestjs/common':
+        specifier: ^11.1.21
+        version: 11.1.21(reflect-metadata@0.2.2)(rxjs@7.8.2)
+      '@nestjs/core':
+        specifier: ^11.1.21
+        version: 11.1.21(@nestjs/common@11.1.21(reflect-metadata@0.2.2)(rxjs@7.8.2))(@nestjs/platform-express@11.1.21)(reflect-metadata@0.2.2)(rxjs@7.8.2)
+      reflect-metadata:
+        specifier: ^0.2.2
+        version: 0.2.2
+      rxjs:
+        specifier: ^7.8.1
+        version: 7.8.2
+
   libs/newrelic-nestjs-instrumentation:
     dependencies:
       '@nestjs/core':

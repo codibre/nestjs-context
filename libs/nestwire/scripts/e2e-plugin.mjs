@@ -49,7 +49,12 @@ const pkgJson = {
 	version: '0.0.0',
 	description: 'E2E sandbox: consumes nestwire from dist + loads its tsserver plugin',
 	dependencies: { [PKG]: `file:${LIB_DIR}` },
-	devDependencies: { typescript: '^6.0.0' },
+	devDependencies: {
+		// the convertModule fixtures use real NestJS decorators — @nestjs/common
+		// is a peer dep of nestwire, so the sandbox must provide it explicitly.
+		'@nestjs/common': '^11.1.21',
+		typescript: '^6.0.0',
+	},
 };
 
 const tsconfig = {
@@ -102,6 +107,73 @@ export class Repo {
 }
 
 @Module({ providers: [Repo, DbClient, Clock] })
+export class AppModule {}
+`,
+	// convertModule coverage: real NestJS decorators + the compiled package.
+	// The "third-party" module is a plain DynamicModule-shaped value; the
+	// export contract is declared by hand via convertModule's type argument.
+	'src/convert-good.module.ts': `import { Inject, Injectable, Module } from '@nestjs/common';
+import { convertModule } from 'nestwire';
+
+export const CACHE = 'CACHE';
+
+@Injectable()
+export class CacheService {
+	readonly tag = 'cache';
+}
+
+const ThirdPartyCache = {
+	module: class CacheHost {},
+	providers: [{ provide: CACHE, useClass: CacheService }],
+	exports: [CACHE],
+};
+
+// The declared surface includes the CACHE token — the consumer resolves it.
+const CacheModule = convertModule<[typeof CACHE]>(ThirdPartyCache);
+
+@Injectable()
+export class ReportService {
+	constructor(@Inject(CACHE) private readonly cache: CacheService) {}
+}
+
+@Module({
+	imports: [CacheModule],
+	providers: [ReportService],
+	exports: [],
+})
+export class AppModule {}
+`,
+	'src/convert-bad.module.ts': `import { Inject, Injectable, Module } from '@nestjs/common';
+import { convertModule } from 'nestwire';
+
+export const CACHE = 'CACHE';
+
+@Injectable()
+export class CacheService {
+	readonly tag = 'cache';
+}
+
+const ThirdPartyCache = {
+	module: class CacheHost {},
+	providers: [{ provide: CACHE, useClass: CacheService }],
+	exports: [CACHE],
+};
+
+// The declared contract OMITS the CACHE token on purpose: the consumer injects
+// it and the plugin must report the very dependency Nest could not resolve at
+// bootstrap — same provider, same token.
+const CacheModule = convertModule<[CacheService]>(ThirdPartyCache);
+
+@Injectable()
+export class ReportService {
+	constructor(@Inject(CACHE) private readonly cache: CacheService) {}
+}
+
+@Module({
+	imports: [CacheModule],
+	providers: [ReportService],
+	exports: [],
+})
 export class AppModule {}
 `,
 };
@@ -248,24 +320,41 @@ function tsserverDiagnostics(sandbox, file) {
 	});
 }
 
+// Files opened in tsserver, the expected plugin-diagnostic count, and (for the
+// failing convertModule case) the message fragments that prove the diagnostic
+// names the same provider and token Nest would fail on at bootstrap.
+const TSSERVER_CASES = [
+	{ rel: 'src/bad.module.ts', expected: 1 },
+	{ rel: 'src/good.module.ts', expected: 0 },
+	{
+		rel: 'src/convert-bad.module.ts',
+		expected: 1,
+		includes: ['CACHE', 'ReportService'],
+	},
+	{ rel: 'src/convert-good.module.ts', expected: 0 },
+];
+
 async function checkTsserver(sandbox) {
-	const bad = path.join(sandbox, 'src', 'bad.module.ts');
-	const good = path.join(sandbox, 'src', 'good.module.ts');
-
-	const badDiags = await tsserverDiagnostics(sandbox, bad);
-	const pluginBad = badDiags.filter((d) => d.source === 'nestwire');
-	if (pluginBad.length !== 1) {
-		throw new Error(
-			`bad.module: expected 1 plugin diagnostic, got ${pluginBad.length}: ${JSON.stringify(badDiags)}`,
-		);
+	let code;
+	for (const c of TSSERVER_CASES) {
+		const diags = await tsserverDiagnostics(sandbox, path.join(sandbox, c.rel));
+		const plugin = diags.filter((d) => d.source === 'nestwire');
+		if (plugin.length !== c.expected) {
+			throw new Error(
+				`${c.rel}: expected ${c.expected} plugin diagnostic(s), got ${plugin.length}: ${JSON.stringify(diags)}`,
+			);
+		}
+		for (const needle of c.includes ?? []) {
+			// semanticDiagnosticsSync carries the message in `text` (not `message`).
+			if (!plugin.some((d) => String(d.text ?? d.message ?? '').includes(needle))) {
+				throw new Error(
+					`${c.rel}: expected a plugin diagnostic mentioning '${needle}', got ${JSON.stringify(plugin)}`,
+				);
+			}
+		}
+		code ??= plugin[0]?.code;
 	}
-
-	const goodDiags = await tsserverDiagnostics(sandbox, good);
-	const pluginGood = goodDiags.filter((d) => d.source === 'nestwire');
-	if (pluginGood.length !== 0) {
-		throw new Error(`good.module: expected 0 plugin diagnostics, got ${pluginGood.length}`);
-	}
-	return `bad=1, good=0 (code ${pluginBad[0].code})`;
+	return 'bad=1, good=0, convert-bad=1, convert-good=0 (code ' + code + ')';
 }
 
 // --- runner ------------------------------------------------------------------

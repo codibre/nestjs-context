@@ -1,6 +1,6 @@
 {
   "name": "nestwire",
-  "version": "0.0.0",
+  "version": "0.1.0",
   "description": "DI analysis for NestJS-style modules: build-time analyzer and tsserver plugin that report dependencies a module's providers cannot resolve.",
   "main": "dist/index.js",
   "types": "dist/index.d.ts",

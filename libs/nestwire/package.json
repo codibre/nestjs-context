@@ -1,0 +1,74 @@
+{
+  "name": "nestwire",
+  "version": "0.0.0",
+  "description": "DI analysis for NestJS-style modules: build-time analyzer and tsserver plugin that report dependencies a module's providers cannot resolve.",
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./plugin": {
+      "types": "./dist/plugin/index.d.ts",
+      "require": "./dist/plugin/index.js",
+      "default": "./dist/plugin/index.js"
+    },
+    "./analyzer": {
+      "types": "./dist/analyzer/index.d.ts",
+      "require": "./dist/analyzer/index.js",
+      "default": "./dist/analyzer/index.js"
+    }
+  },
+  "files": [
+    "dist",
+    "plugin"
+  ],
+  "scripts": {
+    "prebuild": "rimraf dist",
+    "build": "nest build",
+    "test": "pnpm run typecheck && jest --runInBand",
+    "test:cov": "pnpm run typecheck",
+    "test:e2e": "node scripts/e2e-plugin.mjs",
+    "test:e2e:ts7": "node scripts/e2e-ts7.mjs",
+    "typecheck": "tsc -p tsconfig.build.json --noEmit",
+    "lint": "pnpm run lint:format && pnpm run lint:style",
+    "lint:fix": "pnpm run lint:format:fix && pnpm run lint:style:fix",
+    "lint:format": "prettier --check '**/{src,test}/**/*.ts'",
+    "lint:format:fix": "prettier --write '**/{src,test}/**/*.ts'",
+    "lint:style": "eslint",
+    "lint:style:fix": "eslint --fix",
+    "lint:staged": "lint-staged -c ../../.lintstagedrc"
+  },
+  "engines": {
+    "node": ">=22"
+  },
+  "peerDependencies": {
+    "@nestjs/common": ">=8.0.0"
+  },
+  "keywords": [
+    "nestjs",
+    "typescript",
+    "dependency-injection",
+    "di",
+    "types",
+    "type-level",
+    "modules"
+  ],
+  "author": "Farenheith",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/codibre/nestjs-context.git"
+  },
+  "bugs": {
+    "url": "https://github.com/codibre/nestjs-context.git/issues"
+  },
+  "homepage": "https://github.com/codibre/nestjs-context/tree/main/libs/nestwire#readme",
+  "devDependencies": {
+    "@nestjs/common": "^11.1.21",
+    "@nestjs/core": "^11.1.21",
+    "reflect-metadata": "^0.2.2",
+    "rxjs": "^7.8.1"
+  }
+}

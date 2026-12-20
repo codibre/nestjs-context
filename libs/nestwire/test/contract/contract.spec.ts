@@ -1,4 +1,8 @@
 import { convertModule } from '../../src/contract';
+import type { DynModule } from '../../src/dyn-module';
+
+/** Reads the export surface a converted module type carries. */
+type ExportsOf<M> = M extends DynModule<infer E> ? E : never;
 
 describe('convertModule', () => {
 	test('accepts every module shape NestJS allows, identity at runtime', () => {
@@ -11,29 +15,29 @@ describe('convertModule', () => {
 		// async (promise) form
 		const pending = Promise.resolve({ module: ClassModule });
 
-		expect(convertModule(ClassModule)).toBe(ClassModule);
-		expect(convertModule(dynamic)).toBe(dynamic);
-		expect(convertModule(forward)).toBe(forward);
-		expect(convertModule(pending)).toBe(pending);
+		expect(convertModule<[ClassModule]>(ClassModule)).toBe(ClassModule);
+		expect(convertModule<[ClassModule]>(dynamic)).toBe(dynamic);
+		expect(convertModule<[ClassModule]>(forward)).toBe(forward);
+		expect(convertModule<[ClassModule]>(pending)).toBe(pending);
 	});
 
-	test('re-types the module as the declared contract without changing it', () => {
-		interface MailerContract {
-			readonly sends: boolean;
-		}
+	test('maps exactly the listed symbols onto the DynModule surface', () => {
+		class MailerService {}
 		class ThirdPartyMailer {}
-		// compile-time: the result is typed as MailerContract…
-		const asContract: MailerContract =
-			convertModule<MailerContract>(ThirdPartyMailer);
+		const converted = convertModule<[MailerService]>(ThirdPartyMailer);
+		// compile-time: the surface is exactly MailerService…
+		const svc: ExportsOf<typeof converted> = MailerService;
+		expect(svc).toBe(MailerService);
 		// …runtime: the very same value, untouched.
-		expect(asContract).toBe(ThirdPartyMailer);
+		expect(converted).toBe(ThirdPartyMailer);
 	});
 
 	test('rejects values that are not NestJS modules', () => {
+		class MailerService {}
 		// @ts-expect-error — a number is not a module (class | DynamicModule | Promise | ForwardReference)
-		const bad = convertModule<number>(42);
+		const bad = convertModule<[MailerService]>(42);
 		// @ts-expect-error — a plain string is not a module either
-		const badStr = convertModule<string>('nope');
+		const badStr = convertModule<[MailerService]>('nope');
 		expect(bad).toBe(42);
 		expect(badStr).toBe('nope');
 	});

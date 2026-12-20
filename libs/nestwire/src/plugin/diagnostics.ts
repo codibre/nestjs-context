@@ -289,15 +289,136 @@ function addOwnProviderTokens(
 	}
 }
 
+/** The expression of the first `return` statement in a function body. */
+function findReturnedExpression(ts: any, body: any): any {
+	let found: any;
+	const visit = (node: any): void => {
+		if (found) return;
+		if (ts.isReturnStatement(node) && node.expression) {
+			found = node.expression;
+			return;
+		}
+		ts.forEachChild(node, visit);
+	};
+	visit(body);
+	return found;
+}
+
 /**
- * Adds everything `classNode` effectively exports to `available`.
+ * Resolves the `dynModule` spec — the object literal passed to `dynModule(...)`
+ * — that an import expression refers to, whether written inline, hoisted into
+ * a `const`, or returned from a `forRoot`-style static. Returns undefined when
+ * the expression is not backed by a `dynModule` call (a `convertModule`, an
+ * `@Module` class, ...), so the caller can fall back to the brand or the
+ * decorator path.
+ */
+function findDynModuleSpec(
+	ts: any,
+	checker: any,
+	el: any,
+	depth = 0,
+): any | undefined {
+	if (!el || depth > MAX_TOKEN_HOPS) return undefined;
+
+	if (ts.isCallExpression(el)) {
+		if (decoratorCalleeName(el, ts) === 'dynModule') {
+			const spec = el.arguments[0];
+			return spec && ts.isObjectLiteralExpression(spec) ? spec : undefined;
+		}
+		// Foo.forRoot() / Foo.forRootAsync() — a static factory whose body
+		// returns a dynModule. Resolve the host class, find the method, then
+		// follow its return expression.
+		const callee = el.expression;
+		if (ts.isPropertyAccessExpression(callee)) {
+			const host = resolveClassNode(ts, checker, callee.expression);
+			if (!host) return undefined;
+			const methodName = callee.name.getText();
+			for (const member of host.members || []) {
+				if (member.name?.getText?.() !== methodName || !member.body) continue;
+				const returned = findReturnedExpression(ts, member.body);
+				if (returned) {
+					const found = findDynModuleSpec(ts, checker, returned, depth + 1);
+					if (found) return found;
+				}
+			}
+		}
+		return undefined;
+	}
+
+	if (ts.isIdentifier(el)) {
+		const sym = canonicalSymbol(ts, checker, el);
+		for (const decl of sym?.declarations || []) {
+			if (ts.isVariableDeclaration(decl) && decl.initializer) {
+				return findDynModuleSpec(ts, checker, decl.initializer, depth + 1);
+			}
+		}
+	}
+	return undefined;
+}
+
+/** The `exports` array elements of a dynModule spec (empty when absent). */
+function dynModuleExportNodes(spec: any, ts: any): any[] {
+	const node = descriptorInit(spec, 'exports', ts);
+	return node && ts.isArrayLiteralExpression(node) ? [...node.elements] : [];
+}
+
+/**
+ * Shared export resolution — the one place `exports` entries become tokens.
+ *
+ * Both module flavors funnel through here, so a token resolves identically no
+ * matter where it is exported from:
+ * - a re-exported `@Module` class contributes its own exports (recursively);
+ * - a re-exported `dynModule` contributes its exports (recursively);
+ * - anything else is a provider token, resolved by the same `resolveTokenKey`
+ *   the `@Module` path uses — so a string/symbol token exported by a dynModule
+ *   matches `@Inject(TOKEN)` exactly like one exported by an `@Module`.
+ *
+ * `seen` dedups diamond-shaped / cyclic re-export graphs so recursion stays
+ * finite.
+ */
+function addExportsToAvailable(
+	ts: any,
+	checker: any,
+	exportNodes: any[] | undefined,
+	available: Set<any>,
+	seen: Set<any>,
+): void {
+	for (const el of exportNodes || []) {
+		// A re-exported module? An `exports` entry that is itself an @Module class.
+		const exported = resolveClassNode(ts, checker, el);
+		if (exported && moduleArgNodesOfClass(ts, exported)) {
+			// eslint-disable-next-line @typescript-eslint/no-use-before-define -- mutual recursion: re-export chains cycle between these two
+			addEffectiveExportTokens(ts, checker, exported, available, seen);
+			continue;
+		}
+		// A re-exported dynModule? Contribute its exports.
+		const spec = findDynModuleSpec(ts, checker, el);
+		if (spec) {
+			if (!seen.has(spec)) {
+				seen.add(spec);
+				addExportsToAvailable(
+					ts,
+					checker,
+					dynModuleExportNodes(spec, ts),
+					available,
+					seen,
+				);
+			}
+			continue;
+		}
+		// Otherwise it is a provider token (class, string, symbol, ...).
+		const key = resolveTokenKey(ts, checker, el);
+		if (key !== undefined) available.add(key);
+	}
+}
+
+/**
+ * Adds everything an `@Module` class `classNode` effectively exports to
+ * `available`, through the shared export resolution.
  *
  * Nest's re-export mechanism: a module lists ANOTHER module in its own
  * `exports` (`@Module({ imports: [B], exports: [B] })`), re-exporting B's
- * providers. So each `exports` entry is either a provider token (added directly)
- * or a re-exported module — a class carrying `@Module` — whose effective exports
- * are contributed recursively, so chains (A exports C, C exports B) resolve.
- * `seen` dedups diamond-shaped / cyclic export graphs so recursion stays finite.
+ * providers, so chains (A exports C, C exports B) resolve.
  */
 function addEffectiveExportTokens(
 	ts: any,
@@ -310,17 +431,58 @@ function addEffectiveExportTokens(
 	seen.add(classNode);
 	const argNodes = moduleArgNodesOfClass(ts, classNode);
 	if (!argNodes) return;
-	for (const el of argNodes.exports || []) {
-		// A re-exported module? An `exports` entry that is itself an @Module class.
-		const exported = resolveClassNode(ts, checker, el);
-		if (exported && moduleArgNodesOfClass(ts, exported)) {
-			addEffectiveExportTokens(ts, checker, exported, available, seen);
-			continue;
-		}
-		// Otherwise it is a provider token.
-		const key = resolveTokenKey(ts, checker, el);
-		if (key !== undefined) available.add(key);
+	addExportsToAvailable(ts, checker, argNodes.exports, available, seen);
+}
+
+/**
+ * Adds the export surface of a `DynModule`-branded value to `available` by
+ * reading the brand off its type. This is the fallback for modules whose spec
+ * the AST pass cannot reach: `convertModule` (its exports live in the type
+ * argument, not an object literal) and any dynModule too dynamic to trace.
+ * Type-only: it resolves class exports (by symbol) and token exports (literal
+ * types by value); a safety net, not the primary path.
+ * Returns false when the expression carries no brand (a plain `@Module` class
+ * import), so the caller falls back to the decorator-based resolution.
+ */
+// Mirrors the `DynModule` brand property in ../dyn-module.ts; the forRoot
+// parity fixtures fail loudly if the two ever drift apart.
+const DYN_MODULE_EXPORTS = '__nestwireExports__';
+
+function addBrandExportTokens(
+	ts: any,
+	checker: any,
+	el: any,
+	available: Set<any>,
+): boolean {
+	let type: any;
+	try {
+		type = checker.getTypeAtLocation(el);
+	} catch {
+		return false;
 	}
+	if (!type || typeof type.getProperty !== 'function') return false;
+	const brand = type.getProperty(DYN_MODULE_EXPORTS);
+	if (!brand) return false;
+	const exportsType = checker.getTypeOfSymbolAtLocation(brand, el);
+	const add = (t: any): void => {
+		if (t.isUnion()) {
+			for (const c of t.types) add(c);
+			return;
+		}
+		// A token export — a string/number literal type — carries its value
+		// directly. Resolve it to that value, the same key `resolveTokenKey`
+		// yields for the @Module/dynModule paths, so `@Inject(TOKEN)` matches a
+		// token exported by a convertModule exactly like one exported by an
+		// `@Module` or a dynModule.
+		if (typeof t.value === 'string' || typeof t.value === 'number') {
+			available.add(t.value);
+			return;
+		}
+		const sym = t.getSymbol();
+		if (sym) available.add(sym);
+	};
+	add(exportsType);
+	return true;
 }
 
 // ---------------------------------------------------------------------------
@@ -654,6 +816,25 @@ export function computeDiagnostics(
 		const available = new Set<any>();
 		addOwnProviderTokens(ts, checker, argNodes, available);
 		for (const el of argNodes.imports || []) {
+			// dynModule (inline / const / forRoot): resolve its exports through
+			// the shared token engine — the same `resolveTokenKey` the @Module
+			// path uses, so tokens work here exactly like they do there.
+			const spec = findDynModuleSpec(ts, checker, el);
+			if (spec) {
+				const seen = new Set();
+				seen.add(spec);
+				addExportsToAvailable(
+					ts,
+					checker,
+					dynModuleExportNodes(spec, ts),
+					available,
+					seen,
+				);
+				continue;
+			}
+			// convertModule (or a DynModule too dynamic to trace): read the brand.
+			if (addBrandExportTokens(ts, checker, el, available)) continue;
+			// Plain @Module class import: resolve it and follow re-exports.
 			if (!ts.isIdentifier(el)) continue;
 			const mod = resolveClassNode(ts, checker, el);
 			if (mod) {

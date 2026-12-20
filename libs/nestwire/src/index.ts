@@ -9,7 +9,7 @@
  * too; `@Optional` injections are never reported.
  *
  * Entry points:
- * - `nestwire`        → analyzer (this barrel) + `convertModule`
+ * - `nestwire`        → analyzer + `dynModule` + `convertModule` (this barrel)
  * - `nestwire/plugin` → tsserver plugin (ts6 editor diagnostics)
  *
  * The ts6/ts7 flavor is selected automatically from the TypeScript version
@@ -17,3 +17,4 @@
  */
 export * from './analyzer';
 export * from './contract';
+export * from './dyn-module';

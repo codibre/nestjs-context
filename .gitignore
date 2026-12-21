@@ -373,3 +373,8 @@ libs/**/jest.config.js
 libs/**/tsconfig.build.json
 libs/**/tsconfig.json
 # END config-loom generated files
+
+# Test fixture projects under libs/**/test/ carry their own tsconfig.json as
+# source data (consumed by the tests, never generated) — keep them tracked
+# despite the config-loom generated-files ignore above.
+!libs/**/test/**/tsconfig.json

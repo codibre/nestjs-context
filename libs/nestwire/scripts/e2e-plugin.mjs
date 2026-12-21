@@ -10,7 +10,9 @@
  *   0. the sandbox is NOT picked up as part of any workspace (pnpm/yarn/npm);
  *   1. the subpath resolves through node_modules;
  *   2. the project type-checks (build);
- *   3. a REAL tsserver loads the plugin and reports its DI diagnostics.
+ *   3. a REAL tsserver loads the plugin and reports its DI diagnostics;
+ *   4. the `nestwire` CLI reports the same DI errors at build time (exit 1),
+ *      since the `tsc` CLI itself never loads tsserver plugins (issue #23).
  *
  * Run: node scripts/e2e-plugin.mjs                  (all managers)
  *      E2E_PM=pnpm,yarn node scripts/e2e-plugin.mjs (subset)
@@ -357,6 +359,54 @@ async function checkTsserver(sandbox) {
 	return 'bad=1, good=0, convert-bad=1, convert-good=0 (code ' + code + ')';
 }
 
+// The build-time face of the same engine (issue #23): the tsserver plugin only
+// runs inside the editor, so `tsc` builds silently pass broken wiring. The CLI
+// must fail the build on the bad fixtures and stay silent on the good ones.
+function checkCli(sandbox) {
+	const cli = path.join(
+		sandbox,
+		'node_modules',
+		'nestwire',
+		'dist',
+		'cli',
+		'index.js',
+	);
+	if (!fs.existsSync(cli)) {
+		throw new Error(`CLI entry not found in the installed package: ${cli}`);
+	}
+	let status = 0;
+	let out = '';
+	try {
+		out = execFileSync(process.execPath, [cli, sandbox], {
+			encoding: 'utf8',
+			timeout: 120000,
+		});
+	} catch (err) {
+		status = err.status ?? 1;
+		out = `${err.stdout ?? ''}${err.stderr ?? ''}`;
+	}
+	if (status !== 1) {
+		throw new Error(
+			`expected CLI exit 1 on the bad sandbox, got ${status}. output:\n${out}`,
+		);
+	}
+	const errorLines = out.split('\n').filter((l) => l.includes('error TS6130'));
+	// `bad.module.ts(` must not match inside `convert-bad.module.ts(` — the
+	// leading character class keeps the two fixtures apart.
+	const plainBad = errorLines.filter((l) => /(^|[^-])bad\.module\.ts\(/.test(l));
+	const convertBad = errorLines.filter((l) =>
+		l.includes('convert-bad.module.ts('),
+	);
+	const good = errorLines.filter((l) => /(^|[^-])good\.module\.ts\(/.test(l));
+	if (plainBad.length !== 1 || convertBad.length !== 1 || good.length !== 0) {
+		throw new Error(`unexpected CLI diagnostics:\n${out}`);
+	}
+	if (!out.includes('Clock') || !out.includes('CACHE')) {
+		throw new Error(`CLI output misses the token names:\n${out}`);
+	}
+	return 'exit=1, bad+convert-bad reported, good clean';
+}
+
 // --- runner ------------------------------------------------------------------
 
 const selected = process.env.E2E_PM
@@ -383,6 +433,7 @@ for (const pm of selected) {
 		steps.push(`resolve:${checkResolution(sandbox)}`);
 		steps.push(`build:${checkBuild(sandbox)}`);
 		steps.push(`tsserver:${await checkTsserver(sandbox)}`);
+		steps.push(`cli:${checkCli(sandbox)}`);
 		results.push([pm, true, steps.join(' · ')]);
 		console.log(`  ✅ ${pm}`);
 	} catch (err) {

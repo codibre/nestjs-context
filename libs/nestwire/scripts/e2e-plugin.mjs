@@ -25,6 +25,11 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import {
+	checkNotInWorkspace,
+	install,
+	runSuite,
+} from './e2e-sandbox.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const LIB_DIR = path.resolve(HERE, '..');
@@ -32,16 +37,6 @@ const BASE = process.env.E2E_SANDBOX ?? path.join(os.tmpdir(), 'ntydi-e2e');
 const PKG = 'nestwire';
 const PLUGIN = `${PKG}/plugin`;
 const DEBUG = process.env.E2E_DEBUG === '1';
-
-const INSTALLERS = {
-	npm: { cmd: 'npm', args: ['install', '--no-audit', '--no-fund', '--loglevel=error'], env: {} },
-	pnpm: { cmd: 'pnpm', args: ['install'], env: {} },
-	yarn: {
-		cmd: 'yarn',
-		args: ['install', '--non-interactive', '--silent'],
-		env: { COREPACK_ENABLE_DOWNLOAD_PROMPT: '0' },
-	},
-};
 
 // --- sandbox project definition (identical for every manager) ----------------
 
@@ -188,39 +183,6 @@ function writeSandbox(sandbox) {
 	for (const [rel, content] of Object.entries(fixtureFiles)) {
 		fs.writeFileSync(path.join(sandbox, rel), content);
 	}
-}
-
-/** Walks up from the sandbox asserting no workspace config would adopt it. */
-function checkNotInWorkspace(sandbox) {
-	let dir = sandbox;
-	for (;;) {
-		const pnpmWs = path.join(dir, 'pnpm-workspace.yaml');
-		if (fs.existsSync(pnpmWs)) {
-			throw new Error(`sandbox would join a pnpm workspace: ${pnpmWs}`);
-		}
-		const pkg = path.join(dir, 'package.json');
-		if (fs.existsSync(pkg)) {
-			const json = JSON.parse(fs.readFileSync(pkg, 'utf8'));
-			if (json.workspaces) {
-				throw new Error(`sandbox would join a workspace: ${pkg} has "workspaces"`);
-			}
-		}
-		const parent = path.dirname(dir);
-		if (parent === dir) break;
-		dir = parent;
-	}
-	return 'standalone';
-}
-
-function install(pm, sandbox) {
-	const { cmd, args, env } = INSTALLERS[pm];
-	execFileSync(cmd, args, {
-		cwd: sandbox,
-		stdio: DEBUG ? 'inherit' : 'pipe',
-		timeout: 300000,
-		env: { ...process.env, ...env },
-	});
-	return `${cmd} ok`;
 }
 
 function checkResolution(sandbox) {
@@ -409,48 +371,19 @@ function checkCli(sandbox) {
 
 // --- runner ------------------------------------------------------------------
 
-const selected = process.env.E2E_PM
-	? process.env.E2E_PM.split(',').map((s) => s.trim())
-	: Object.keys(INSTALLERS);
-
-console.log(`lib:      ${LIB_DIR}`);
-console.log(`sandbox:  ${BASE}/<manager>`);
-console.log(`managers: ${selected.join(', ')}\n`);
-
-const results = [];
-for (const pm of selected) {
-	if (!INSTALLERS[pm]) {
-		results.push([pm, false, `unknown manager "${pm}"`]);
-		console.log(`  ❌ ${pm} — unknown manager`);
-		continue;
-	}
-	const sandbox = path.join(BASE, `ntydi-e2e-${pm}`);
-	const steps = [];
-	try {
+await runSuite({
+	libDir: LIB_DIR,
+	base: BASE,
+	sandboxPrefix: 'ntydi-e2e',
+	okMessage: 'E2E OK — plugin works through a real tsserver on every manager',
+	failMessage: 'E2E FAILED',
+	worker: async (sandbox, pm, steps) => {
 		writeSandbox(sandbox);
 		steps.push(`workspace:${checkNotInWorkspace(sandbox)}`);
-		steps.push(install(pm, sandbox));
+		steps.push(install(pm, sandbox, DEBUG));
 		steps.push(`resolve:${checkResolution(sandbox)}`);
 		steps.push(`build:${checkBuild(sandbox)}`);
 		steps.push(`tsserver:${await checkTsserver(sandbox)}`);
 		steps.push(`cli:${checkCli(sandbox)}`);
-		results.push([pm, true, steps.join(' · ')]);
-		console.log(`  ✅ ${pm}`);
-	} catch (err) {
-		results.push([pm, false, `${steps.join(' · ')} || ${err?.message ?? err}`]);
-		console.log(`  ❌ ${pm} — ${err?.message ?? err}`);
-	}
-}
-
-console.log('\n=== summary ===');
-let allOk = true;
-for (const [pm, ok, detail] of results) {
-	console.log(`  ${ok ? '✅' : '❌'} ${pm}: ${detail}`);
-	if (!ok) allOk = false;
-}
-console.log(
-	allOk
-		? '\n✅ E2E OK — plugin works through a real tsserver on every manager'
-		: '\n❌ E2E FAILED',
-);
-process.exit(allOk ? 0 : 1);
+	},
+});

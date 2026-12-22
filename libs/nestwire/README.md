@@ -4,9 +4,9 @@ nestwire turns NestJS bootstrap errors into compile-time errors.
 
 The wiring that would make `NestFactory.create` fail — a dependency no module
 provides, a constructor parameter whose type NestJS erases at runtime — is
-reported as you type, per module, instead of when you start the app. A language
-server plugin ships with the package, so the same errors also appear in your
-IDE, and a CLI runs them over your `tsconfig.json` so builds and CI fail too.
+reported as you type, per module, instead of when you start the app. The same
+engine backs every surface below: the IDE plugin, the recommended `nest build`
+plugin, and a standalone CLI for plain-`tsc` pipelines and CI.
 
 ## Usage
 
@@ -87,11 +87,41 @@ Add the plugin to your project's `tsconfig.json`:
 }
 ```
 
+## `nest build`
+
+**Recommended for NestJS projects.** `nest build` does not load tsserver
+plugins either — enable the Nest CLI compiler plugin instead, in
+`nest-cli.json`:
+
+```json
+{
+	"compilerOptions": {
+		"plugins": [{ "name": "nestwire" }]
+	}
+}
+```
+
+`nest build` / `nest start` then fail on the wiring Nest would fail on at
+bootstrap, reported through Nest's own diagnostics channel — same engine, same
+verdict as the editor:
+
+```
+src/app.module.ts:5:14 - error TS6130: nestwire: dependency 'Clock' required by 'Repo' is not provided. Add it to this module providers, or import a module that exports it.
+
+5  constructor(private clock: Clock) {}
+               ~~~~~~~~~~~~~~~~~~~~
+
+Found 1 error(s).
+```
+
+Supported on the default `tsc` builder; the `webpack`/`swc`/`rspack` builders
+wire plugins differently and are not covered yet.
+
 ## Build-time check (CLI)
 
-tsserver plugins only run inside the editor's language service — the `tsc` CLI
-ignores `compilerOptions.plugins`, by TypeScript's design. To fail builds and
-CI when the wiring is broken, run the bundled checker:
+For pipelines that compile with plain `tsc` — or builders the `nest build`
+plugin does not cover yet — the same engine ships as a standalone CLI that
+runs over your `tsconfig.json`, so builds and CI fail too:
 
 ```json
 {

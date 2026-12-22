@@ -5,6 +5,7 @@
  * dynamic boundary. Runtime shape is validated by tests.
  */
 import { computeDiagnostics } from './diagnostics';
+import { nestCliBefore } from './nest-cli';
 
 /**
  * TypeScript Language Service plugin entry point (ts6 flavor).
@@ -62,4 +63,19 @@ function init(modules: {
 	return { create };
 }
 
-export = init;
+/**
+ * The package's single plugin entry, serving BOTH compiler surfaces — both
+ * resolvers land on the literal path `nestwire/plugin`:
+ *
+ * - tsserver (IDE): calls the export as `init(modules)` and gets the
+ *   LanguageService proxy (the original contract, unchanged);
+ * - Nest CLI (`nest-cli.json` → `compilerOptions.plugins`): reads the
+ *   `NestCompilerPlugin.before` hook attached below, which injects the same
+ *   diagnostics into `nest build`/`nest start` (see ./nest-cli.ts).
+ *
+ * The extra property is inert for tsserver, and tsserver never calls the hook —
+ * one module, one engine, two hosts.
+ */
+const nestwirePlugin = Object.assign(init, { before: nestCliBefore });
+
+export = nestwirePlugin;

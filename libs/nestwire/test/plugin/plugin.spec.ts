@@ -1,24 +1,10 @@
-import * as path from 'node:path';
 import * as ts from 'typescript';
 import { computeDiagnostics } from '../../src/plugin/diagnostics';
+import { fixture, programFor } from './helpers';
 
 const pluginInit: (modules: { typescript: typeof ts }) => {
 	create: (info: unknown) => Record<string, unknown>;
 } = require('../../src/plugin');
-
-const fixturesDir = path.join(__dirname, 'fixtures');
-const fixture = (name: string): string => path.join(fixturesDir, name);
-
-const compilerOptions: ts.CompilerOptions = {
-	noEmit: true,
-	target: ts.ScriptTarget.Latest,
-	module: ts.ModuleKind.CommonJS,
-	experimentalDecorators: true,
-};
-
-function programFor(file: string): ts.Program {
-	return ts.createProgram([file], compilerOptions);
-}
 
 function diagsFor(file: string): ts.Diagnostic[] {
 	const program = programFor(file);

@@ -4,6 +4,9 @@
   "description": "Turns NestJS bootstrap errors into compile-time errors — a tsserver plugin and build-time analyzer mirroring NestJS's DI validation.",
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
+  "bin": {
+    "nestwire": "dist/cli/index.js"
+  },
   "exports": {
     ".": {
       "types": "./dist/index.d.ts",

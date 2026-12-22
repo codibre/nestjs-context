@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.3.0](https://github.com/codibre/nestjs-context/compare/nestwire%400.2.0...nestwire%400.3.0) (2026-12-22)
+
+### Features
+
+* **nestwire:** resolve global-module DI via registerGlobal + shadows ([03d97bc](https://github.com/codibre/nestjs-context/commit/03d97bcaf5f51fec314bccbcefd4e41b127b4b6e))
+
 ## [0.2.0](https://github.com/codibre/nestjs-context/compare/nestwire%400.1.2...nestwire%400.2.0) (2026-12-22)
 
 ### Features

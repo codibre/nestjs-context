@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.2.0](https://github.com/codibre/nestjs-context/compare/nestwire%400.1.2...nestwire%400.2.0) (2026-12-22)
+
+### Features
+
+* **nestwire:** fail nest build on unresolvable DI wiring via a Nest CLI plugin ([de0f212](https://github.com/codibre/nestjs-context/commit/de0f2120651f761d636c65061c85f6875267478b)), references [#25](https://github.com/codibre/nestjs-context/issues/25) [#23](https://github.com/codibre/nestjs-context/issues/23)
+
 ## [0.1.2](https://github.com/codibre/nestjs-context/compare/nestwire%400.1.1...nestwire%400.1.2) (2026-12-22)
 
 ### Bug Fixes

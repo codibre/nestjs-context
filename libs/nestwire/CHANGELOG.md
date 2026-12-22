@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.1.2](https://github.com/codibre/nestjs-context/compare/nestwire%400.1.1...nestwire%400.1.2) (2026-12-22)
+
+### Bug Fixes
+
+* **nestwire:** report DI wiring errors at build time with a nestwire CLI ([2933aae](https://github.com/codibre/nestjs-context/commit/2933aae0a6dd37852fc8e76c51a5711ac8876960)), references [#23](https://github.com/codibre/nestjs-context/issues/23)
+
 ## [0.1.1](https://github.com/codibre/nestjs-context/compare/nestwire%400.1.0...nestwire%400.1.1) (2026-12-20)
 
 ### Bug Fixes

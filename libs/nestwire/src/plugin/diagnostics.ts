@@ -448,6 +448,52 @@ function addEffectiveExportTokens(
 // parity fixtures fail loudly if the two ever drift apart.
 const DYN_MODULE_EXPORTS = '__nestwireExports__';
 
+/**
+ * Adds the tokens a brand payload contributes — the same key shapes the
+ * @Module/dynModule paths produce, so `@Inject(TOKEN)` matches a token
+ * exported by a convertModule exactly like one exported by an `@Module` or a
+ * dynModule. Union payloads recurse (a dynModule can export several tokens).
+ */
+function addTypeTokens(ts: any, checker: any, t: any, target: Set<any>): void {
+	if (t.isUnion()) {
+		for (const c of t.types) addTypeTokens(ts, checker, c, target);
+		return;
+	}
+	// A token export — a string/number literal type — carries its value
+	// directly. Resolve it to that value, the same key `resolveTokenKey`
+	// yields for the @Module/dynModule paths.
+	if (typeof t.value === 'string' || typeof t.value === 'number') {
+		target.add(t.value);
+		return;
+	}
+	const sym = t.getSymbol();
+	if (sym) target.add(sym);
+}
+
+/**
+ * The `DynModule` brand payload of a type, or undefined. The direct property
+ * read covers plain branded types and the intersection shape
+ * (`Promise<DynamicModule> & DynModule<T>` — an async `forRoot` shadow); a
+ * UNION (`DynamicModule | DynModule<T>` — a sync `forRoot` shadow) hides the
+ * brand on one constituent, and `getProperty` only resolves properties
+ * present on ALL members, so union constituents are iterated.
+ */
+function brandTypeOf(ts: any, checker: any, type: any, el: any): any {
+	if (!type || typeof type.getProperty !== 'function') return undefined;
+	const brand = type.getProperty(DYN_MODULE_EXPORTS);
+	if (brand) return checker.getTypeOfSymbolAtLocation(brand, el);
+	if (typeof type.isUnion === 'function' && type.isUnion()) {
+		for (const c of type.types) {
+			const b =
+				typeof c.getProperty === 'function'
+					? c.getProperty(DYN_MODULE_EXPORTS)
+					: undefined;
+			if (b) return checker.getTypeOfSymbolAtLocation(b, el);
+		}
+	}
+	return undefined;
+}
+
 function addBrandExportTokens(
 	ts: any,
 	checker: any,
@@ -460,29 +506,117 @@ function addBrandExportTokens(
 	} catch {
 		return false;
 	}
-	if (!type || typeof type.getProperty !== 'function') return false;
-	const brand = type.getProperty(DYN_MODULE_EXPORTS);
-	if (!brand) return false;
-	const exportsType = checker.getTypeOfSymbolAtLocation(brand, el);
-	const add = (t: any): void => {
-		if (t.isUnion()) {
-			for (const c of t.types) add(c);
-			return;
-		}
-		// A token export — a string/number literal type — carries its value
-		// directly. Resolve it to that value, the same key `resolveTokenKey`
-		// yields for the @Module/dynModule paths, so `@Inject(TOKEN)` matches a
-		// token exported by a convertModule exactly like one exported by an
-		// `@Module` or a dynModule.
-		if (typeof t.value === 'string' || typeof t.value === 'number') {
-			available.add(t.value);
-			return;
-		}
-		const sym = t.getSymbol();
-		if (sym) available.add(sym);
-	};
-	add(exportsType);
+	const exportsType = brandTypeOf(ts, checker, type, el);
+	if (!exportsType) return false;
+	addTypeTokens(ts, checker, exportsType, available);
 	return true;
+}
+
+// ---------------------------------------------------------------------------
+// Program-wide globals (issue #29)
+// ---------------------------------------------------------------------------
+
+/**
+ * Tokens every module may consume, collected once per program:
+ * - `registerGlobal([...])` call sites — the explicit escape hatch;
+ * - `X.forRoot({ isGlobal: true })` / `X.forRootAsync({ isGlobal: true })` —
+ *   the call's brand payload is promoted, mirroring Nest's global modules
+ *   (the `@nestjs/config` shadow stamps that brand onto `forRoot`);
+ * - source `@Global()` classes — their effective export surface is promoted
+ *   (the decorator is Nest's only supported global-module form: ModuleMetadata
+ *   has no `global` property).
+ *
+ * Nest semantics: a global module's exports resolve in every module, so the
+ * engine unions this set into each module's available tokens. Compiled global
+ * modules stay invisible (the AST cannot read them) — `registerGlobal` covers
+ * those.
+ */
+const globalTokensCache = new WeakMap<object, Set<any>>();
+
+/** The simple name of a call's callee (`f` or `ns.f`). */
+function callCalleeName(node: any, ts: any): string {
+	const expr = node.expression;
+	if (ts.isIdentifier(expr)) return expr.text;
+	if (ts.isPropertyAccessExpression(expr)) return expr.name.text;
+	return '';
+}
+
+/** Does an object literal carry `<name>: true`? (literal `true` only) */
+function hasTrueProperty(obj: any, name: string, ts: any): boolean {
+	for (const prop of obj.properties) {
+		if (!ts.isPropertyAssignment(prop)) continue;
+		if (prop.name.getText() !== name) continue;
+		const init = prop.initializer;
+		if (
+			init &&
+			(init.kind === ts.SyntaxKind.TrueKeyword || init.getText() === 'true')
+		) {
+			return true;
+		}
+	}
+	return false;
+}
+
+function collectGlobalTokens(ts: any, checker: any, program: any): Set<any> {
+	const cached = globalTokensCache.get(program);
+	if (cached) return cached;
+	const ambient = new Set<any>();
+	for (const sf of program.getSourceFiles()) {
+		// Consumer source only: declaration files and node_modules carry no
+		// call sites worth scanning (and would slow the pass down).
+		if (sf.fileName.endsWith('.d.ts') || sf.fileName.includes('node_modules')) {
+			continue;
+		}
+		const visit = (node: any): void => {
+			if (ts.isCallExpression(node)) {
+				const callee = callCalleeName(node, ts);
+				if (callee === 'registerGlobal') {
+					const arg = node.arguments[0];
+					if (arg && ts.isArrayLiteralExpression(arg)) {
+						for (const el of arg.elements) {
+							const key = resolveTokenKey(ts, checker, el);
+							if (key !== undefined) ambient.add(key);
+						}
+					}
+				} else if (callee === 'forRoot' || callee === 'forRootAsync') {
+					const arg = node.arguments[0];
+					if (
+						arg &&
+						ts.isObjectLiteralExpression(arg) &&
+						hasTrueProperty(arg, 'isGlobal', ts)
+					) {
+						let type: any;
+						try {
+							type = checker.getTypeAtLocation(node);
+						} catch {
+							type = undefined;
+						}
+						const exportsType = brandTypeOf(ts, checker, type, node);
+						if (exportsType) addTypeTokens(ts, checker, exportsType, ambient);
+					}
+				}
+			}
+			if (ts.isClassDeclaration(node) && node.name) {
+				// Nest's supported global-module form is the `@Global()`
+				// decorator (ModuleMetadata has NO `global` property — TS
+				// rejects it — so there is nothing to detect there).
+				let isGlobal = false;
+				for (const dec of decoratorsOf(node, ts)) {
+					if (decoratorCalleeName(dec, ts) === 'Global') {
+						isGlobal = true;
+						break;
+					}
+				}
+				if (isGlobal) {
+					addEffectiveExportTokens(ts, checker, node, ambient, new Set());
+				}
+			}
+			ts.forEachChild(node, visit);
+		};
+		visit(sf);
+	}
+	globalTokensCache.set(program, ambient);
+	return ambient;
 }
 
 // ---------------------------------------------------------------------------
@@ -748,12 +882,18 @@ function checkModule(
 		if (useExisting) {
 			const key = resolveTokenKey(ts, checker, useExisting);
 			if (key !== undefined && !available.has(key)) {
+				// Nest attributes an unresolvable `useExisting` to the
+				// descriptor's `provide` token — "Nest can't resolve
+				// dependencies of the LOGGER" (parity fixture p28) — not to
+				// the descriptor kind. Name the same provider the runtime
+				// names; fall back to the kind when no `provide` is present.
+				const provideNode = descriptorInit(descriptor, 'provide', ts);
 				pushMissing(
 					ts,
 					sf,
 					el,
 					tokenDisplayName(useExisting, ts),
-					'useExisting',
+					provideNode ? tokenDisplayName(provideNode, ts) : 'useExisting',
 					diagnostics,
 				);
 			}
@@ -812,8 +952,11 @@ export function computeDiagnostics(
 	const modules = findModuleClasses(ts, sourceFile);
 	if (modules.length === 0) return diagnostics;
 
+	// Program-wide globals (registerGlobal / isGlobal / @Global) — one pass
+	// per program, cached; every module's available set starts from them.
+	const ambient = collectGlobalTokens(ts, checker, program);
 	for (const { argNodes } of modules) {
-		const available = new Set<any>();
+		const available = new Set<any>(ambient);
 		addOwnProviderTokens(ts, checker, argNodes, available);
 		for (const el of argNodes.imports || []) {
 			// dynModule (inline / const / forRoot): resolve its exports through

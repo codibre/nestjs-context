@@ -22,6 +22,7 @@
  *      pnpm run test:e2e:ts7
  * Env: E2E_DEBUG=1
  */
+import { execFileSync } from 'node:child_process';
 import { createRequire } from 'node:module';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -74,10 +75,23 @@ class SharedModule {}
 export class AppModule {}
 `;
 
+const tsconfig = {
+	compilerOptions: {
+		target: 'ES2022',
+		module: 'CommonJS',
+		experimentalDecorators: true,
+		strict: true,
+		noEmit: true,
+		skipLibCheck: true,
+	},
+	include: ['src'],
+};
+
 function writeSandbox(sandbox) {
 	fs.rmSync(sandbox, { recursive: true, force: true });
 	fs.mkdirSync(path.join(sandbox, 'src'), { recursive: true });
 	fs.writeFileSync(path.join(sandbox, 'package.json'), `${JSON.stringify(pkgJson, null, 2)}\n`);
+	fs.writeFileSync(path.join(sandbox, 'tsconfig.json'), `${JSON.stringify(tsconfig, null, 2)}\n`);
 	fs.writeFileSync(path.join(sandbox, 'src', 'app.module.ts'), fixtureModule);
 }
 
@@ -138,6 +152,42 @@ function checkAnalyzer(sandbox) {
 	return `ts7 flavor on TS ${version} — 1 module, providers/exports/imports/reexports extracted`;
 }
 
+/**
+ * #30 regression: on a TS 7 project the CLI cannot run the engine (the tsgo
+ * native API does not expose the checker yet) — it must exit 2 with the
+ * documented guard message instead of crashing or silently passing. This slot
+ * FLIPS to exit 0/1 (clean / DI errors) when the TS 7 port lands (#30
+ * acceptance criterion 1); until then the guard behavior is the contract.
+ */
+function checkCliTs7Guard(sandbox) {
+	const cli = path.join(
+		sandbox,
+		'node_modules',
+		'nestwire',
+		'dist',
+		'cli',
+		'index.js',
+	);
+	let status = 0;
+	let out = '';
+	try {
+		out = execFileSync(process.execPath, [cli, sandbox], {
+			encoding: 'utf8',
+			timeout: 120000,
+			stdio: ['ignore', 'pipe', 'pipe'],
+		});
+	} catch (err) {
+		status = err.status ?? 1;
+		out = `${err.stdout ?? ''}${err.stderr ?? ''}`;
+	}
+	if (status !== 2 || !out.includes('TypeScript 7')) {
+		throw new Error(
+			`expected the TS 7 CLI guard (exit 2 + message), got ${status}:\n${out}`,
+		);
+	}
+	return 'exit=2, TS 7 guard message';
+}
+
 // --- runner ------------------------------------------------------------------
 
 await runSuite({
@@ -152,5 +202,6 @@ await runSuite({
 		steps.push(`workspace:${checkNotInWorkspace(sandbox)}`);
 		steps.push(install(pm, sandbox, DEBUG));
 		steps.push(checkAnalyzer(sandbox));
+		steps.push(checkCliTs7Guard(sandbox));
 	},
 });

@@ -9,6 +9,13 @@ const MAX_LINES = 300;
 /** @type {import('eslint').ESLint} **/
 export default [
     {
+        // Consumer-facing declaration artifacts (e.g. nestwire's
+        // types/nestjs-config shadow) ship outside the linted src/test
+        // project; they are validated in the consumer context (e2e), not
+        // linted here. Global so no per-config parser falls back to espree.
+        ignores: ['**/*.d.ts'],
+    },
+    {
         files: ['**/*.ts'],
         ignores: [
             '**/dist/**/*',

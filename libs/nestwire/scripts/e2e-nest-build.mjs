@@ -52,6 +52,9 @@ const pkgJson = {
 	dependencies: {
 		[PKG]: `file:${LIB_DIR}`,
 		'@nestjs/cli': '^11.0.0',
+		// The type-level shadow (issue #29) imports DynamicModule from
+		// @nestjs/common; the sandbox must provide it.
+		'@nestjs/common': '^11.1.21',
 		typescript: '^5.9.0',
 	},
 };
@@ -74,6 +77,13 @@ const tsconfig = {
 		removeComments: true,
 		outDir: './dist',
 		baseUrl: './',
+		// Issue #29: the type-level shadow (@nestjs/config) is opt-in through
+		// paths — types-only. The stub stands in for the real package (ESM-only
+		// in this registry); nest build is type-only here.
+		paths: {
+			'@nestjs/config': ['./node_modules/nestwire/types/nestjs-config'],
+			'@nestjs/config/real': ['./src/nestjs-config-real'],
+		},
 		incremental: true,
 		skipLibCheck: true,
 		strictNullChecks: true,
@@ -120,6 +130,43 @@ export class Handler {
 export class UseExistingGoodModule {}
 `,
 };
+
+// Issue #29: the type-level shadow (@nestjs/config) under nest build — the
+// recommended surface. The stub stands in for the real package's types (the
+// package is ESM-only in this registry); nest build is type-only here.
+Object.assign(sharedFiles, {
+	'src/nestjs-config-real.d.ts': `import { DynamicModule } from '@nestjs/common';
+
+export interface ConfigModuleOptions {
+	isGlobal?: boolean;
+}
+
+export declare class ConfigService {
+	get(key: string): string | undefined;
+}
+
+export declare class ConfigModule {
+	static forRoot(options?: ConfigModuleOptions): Promise<DynamicModule>;
+}
+`,
+	'src/config-global-good.module.ts': `import { Module } from './decorators';
+import { ConfigModule, ConfigService } from '@nestjs/config';
+
+export class FeatureService {
+	constructor(private readonly config: ConfigService) {}
+}
+
+@Module({ providers: [FeatureService] })
+export class FeatureModule {}
+
+// #29: isGlobal promotes ConfigService program-wide (parity fixture p30); the
+// shadow stamps the brand on forRoot. Clean under nest build.
+@Module({
+	imports: [ConfigModule.forRoot({ isGlobal: true }), FeatureModule],
+})
+export class AppModule {}
+`,
+});
 
 const badModule = `import { Module } from './decorators';
 import { Clock } from './types';

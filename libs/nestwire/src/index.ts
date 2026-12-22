@@ -18,3 +18,4 @@
 export * from './analyzer';
 export * from './contract';
 export * from './dyn-module';
+export * from './register-global';

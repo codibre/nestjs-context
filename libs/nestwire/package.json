@@ -21,11 +21,13 @@
       "types": "./dist/analyzer/index.d.ts",
       "require": "./dist/analyzer/index.js",
       "default": "./dist/analyzer/index.js"
-    }
+    },
+    "./types/*": "./types/*"
   },
   "files": [
     "dist",
-    "plugin"
+    "plugin",
+    "types"
   ],
   "scripts": {
     "prebuild": "rimraf dist",

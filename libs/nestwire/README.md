@@ -75,6 +75,57 @@ The list is trusted — declare what the module really exports. Omit a token a
 consumer injects and you get the error Nest would throw at bootstrap, at
 compile time.
 
+### `registerGlobal`
+
+For tokens that resolve everywhere but that no module you can analyze provides —
+a compiled global module, a provider registered through a mechanism nestwire
+cannot read. `registerGlobal` declares them available in every module. It is a
+no-op at runtime; the engine reads the call sites statically:
+
+```ts
+import { registerGlobal } from 'nestwire';
+
+registerGlobal([LegacyMetrics]);
+
+@Module({ providers: [ReportService] }) // ReportService injects LegacyMetrics
+export class AppModule {}
+```
+
+### Global modules and the `@nestjs/config` shadow
+
+nestwire promotes a global module's exports to every module — a source
+`@Global()` class, or a `forRoot({ isGlobal: true })` call whose exports are
+visible. `@nestjs/config` is compiled, so its surface is invisible by default;
+the type-level shadow makes it visible without touching runtime code. Opt in
+with two `paths` entries (types-only — Node still resolves the real package):
+
+```jsonc
+{
+	"compilerOptions": {
+		"paths": {
+			"@nestjs/config": ["./node_modules/nestwire/types/nestjs-config"],
+			"@nestjs/config/real": ["./node_modules/@nestjs/config"]
+		}
+	}
+}
+```
+
+`ConfigModule.forRoot` then carries the export brand, and `isGlobal: true`
+makes `ConfigService` resolve in every module — the same verdict Nest reaches
+at bootstrap:
+
+```ts
+@Module({ imports: [ConfigModule.forRoot({ isGlobal: true })] })
+export class AppModule {}
+
+@Module({ providers: [FeatureService] }) // injects ConfigService, no imports
+export class FeatureModule {}
+```
+
+The shadow tracks the `@nestjs/config` major it ships for; update it when a
+major changes the surface. For a compiled global with no shadow, use
+`registerGlobal`.
+
 ## IDE setup
 
 Add the plugin to your project's `tsconfig.json`:
@@ -149,6 +200,8 @@ Exit codes: `0` clean · `1` DI errors found · `2` usage or environment error.
 
 ## Limitations
 
-- `@Global()` modules are not supported yet.
+- Global modules on compiled code are not detected automatically: nestwire
+  promotes source `@Global()` classes and `forRoot({ isGlobal: true })` calls,
+  but a compiled global's tokens must be declared with `registerGlobal`.
 - The CLI check requires TypeScript <= 6 in the checked project: TypeScript 7
   (tsgo) does not yet expose the checker API the DI engine uses.

@@ -44,6 +44,13 @@ imply.
 
 ## 4. Out of scope (for now)
 
-- `@Global()` modules and circular `forwardRef` chains are not validated.
+- Circular `forwardRef` chains are not validated.
+- Global modules on COMPILED code are not validated: nestwire reads a module's
+  exports off source or types, and a compiled global's exports are neither.
+  Source `@Global()` classes and `forRoot({ isGlobal: true })` calls are
+  promoted program-wide; for a compiled global, list its tokens with
+  `registerGlobal([...])`.
 - Third-party or compiled modules whose source nestwire cannot read are not
-  validated; `convertModule` exists to type them, not to check them.
+  validated; `convertModule` types them, `registerGlobal` declares their tokens
+  resolved everywhere, and the `nestwire/types/*` shadows re-type well-known
+  packages (e.g. `@nestjs/config`) so the engine sees their export surface.

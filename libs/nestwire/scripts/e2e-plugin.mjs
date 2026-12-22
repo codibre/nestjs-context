@@ -63,6 +63,16 @@ const tsconfig = {
 		noEmit: true,
 		skipLibCheck: true,
 		plugins: [{ name: PLUGIN }],
+		// Issue #29: the type-level shadow (@nestjs/config) is opt-in through
+		// paths — types-only, Node still resolves the real package at runtime.
+		// '@nestjs/config/real' keeps the real surface reachable; the e2e stub
+		// stands in for it (the package is ESM-only in this registry). No
+		// baseUrl: TS 6 deprecates it (TS5101); paths resolve relative to this
+		// tsconfig without it.
+		paths: {
+			'@nestjs/config': ['./node_modules/nestwire/types/nestjs-config'],
+			'@nestjs/config/real': ['./src/nestjs-config-real'],
+		},
 	},
 	include: ['src'],
 };
@@ -214,6 +224,72 @@ export class UseExistingBadModule {}
 `,
 };
 
+// Issue #29 fixtures: the registerGlobal escape hatch + the type-level shadow
+// (@nestjs/config). The stub stands in for the real package's types — the
+// package is ESM-only in this registry, and these suites are type-only anyway
+// (tsserver / CLI never execute the modules). The shadow is consumed through
+// the tsconfig paths above.
+Object.assign(fixtureFiles, {
+	'src/nestjs-config-real.d.ts': `import { DynamicModule } from '@nestjs/common';
+
+export interface ConfigModuleOptions {
+	isGlobal?: boolean;
+}
+
+export declare class ConfigService {
+	get(key: string): string | undefined;
+}
+
+export declare class ConfigModule {
+	static forRoot(options?: ConfigModuleOptions): Promise<DynamicModule>;
+}
+`,
+	'src/register-global-good.module.ts': `import { registerGlobal } from 'nestwire';
+import { Module } from './decorators';
+
+export class MetricsService {}
+
+// #29 escape hatch: the token is declared resolved everywhere, so the consumer
+// injects it without importing any module (parity fixture p34).
+registerGlobal([MetricsService]);
+
+export class Consumer {
+	constructor(private readonly metrics: MetricsService) {}
+}
+
+@Module({ providers: [Consumer] })
+export class RegisterGlobalGoodModule {}
+`,
+	'src/register-global-bad.module.ts': `import { Module } from './decorators';
+
+export class UnregisteredService {}
+
+export class Consumer {
+	constructor(private readonly unregistered: UnregisteredService) {}
+}
+
+@Module({ providers: [Consumer] })
+export class RegisterGlobalBadModule {}
+`,
+	'src/config-global-good.module.ts': `import { Module } from './decorators';
+import { ConfigModule, ConfigService } from '@nestjs/config';
+
+export class FeatureService {
+	constructor(private readonly config: ConfigService) {}
+}
+
+@Module({ providers: [FeatureService] })
+export class FeatureModule {}
+
+// #29: isGlobal promotes ConfigService program-wide (parity fixture p30); the
+// shadow stamps the brand on forRoot. Clean under tsserver + CLI.
+@Module({
+	imports: [ConfigModule.forRoot({ isGlobal: true }), FeatureModule],
+})
+export class AppModule {}
+`,
+});
+
 function writeSandbox(sandbox) {
 	fs.rmSync(sandbox, { recursive: true, force: true });
 	fs.mkdirSync(path.join(sandbox, 'src'), { recursive: true });
@@ -341,6 +417,14 @@ const TSSERVER_CASES = [
 		expected: 1,
 		includes: ['PrivateLogger', 'LOGGER'],
 	},
+	// Issue #29: registerGlobal escape hatch + the type-level shadow.
+	{ rel: 'src/register-global-good.module.ts', expected: 0 },
+	{
+		rel: 'src/register-global-bad.module.ts',
+		expected: 1,
+		includes: ['UnregisteredService'],
+	},
+	{ rel: 'src/config-global-good.module.ts', expected: 0 },
 ];
 
 async function checkTsserver(sandbox) {
@@ -411,24 +495,29 @@ function checkCli(sandbox) {
 	const useExistingBad = errorLines.filter((l) =>
 		l.includes('useexisting-bad.module.ts('),
 	);
+	const registerGlobalBad = errorLines.filter((l) =>
+		l.includes('register-global-bad.module.ts('),
+	);
 	const good = errorLines.filter((l) => /(^|[^-])good\.module\.ts\(/.test(l));
 	if (
 		plainBad.length !== 1 ||
 		convertBad.length !== 1 ||
 		useExistingBad.length !== 1 ||
+		registerGlobalBad.length !== 1 ||
 		good.length !== 0 ||
-		errorLines.length !== 3
+		errorLines.length !== 4
 	) {
 		throw new Error(`unexpected CLI diagnostics:\n${out}`);
 	}
 	if (
 		!out.includes('Clock') ||
 		!out.includes('CACHE') ||
-		!out.includes('PrivateLogger')
+		!out.includes('PrivateLogger') ||
+		!out.includes('UnregisteredService')
 	) {
 		throw new Error(`CLI output misses the token names:\n${out}`);
 	}
-	return 'exit=1, bad+convert-bad+useexisting-bad reported, good clean';
+	return 'exit=1, bad+convert-bad+useexisting-bad+register-global-bad reported, good clean';
 }
 
 // --- runner ------------------------------------------------------------------

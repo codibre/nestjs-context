@@ -173,6 +173,45 @@ export class ReportService {
 })
 export class AppModule {}
 `,
+	'src/app-logger.module.ts': `import { Module } from './decorators';
+
+export class AppLogger {}
+
+@Module({ providers: [AppLogger], exports: [AppLogger] })
+export class AppLoggerModule {}
+
+export class PrivateLogger {}
+
+@Module({ providers: [PrivateLogger] })
+export class PrivateLoggerModule {}
+`,
+	'src/useexisting-good.module.ts': `import { Module } from './decorators';
+import { AppLogger, AppLoggerModule } from './app-logger.module';
+
+export class Handler {
+	constructor(private logger: AppLogger) {}
+}
+
+// #29 regression: useExisting to a token EXPORTED by the imported module
+// resolves — Nest boots, the plugin stays silent (parity fixture p27).
+@Module({
+	imports: [AppLoggerModule],
+	providers: [Handler, { provide: 'LOGGER', useExisting: AppLogger }],
+})
+export class UseExistingGoodModule {}
+`,
+	'src/useexisting-bad.module.ts': `import { Module } from './decorators';
+import { PrivateLogger, PrivateLoggerModule } from './app-logger.module';
+
+// #29 regression: useExisting to a token the imported module PROVIDES but
+// does not EXPORT — Nest fails at bootstrap, the plugin must report it
+// (parity fixture p28).
+@Module({
+	imports: [PrivateLoggerModule],
+	providers: [{ provide: 'LOGGER', useExisting: PrivateLogger }],
+})
+export class UseExistingBadModule {}
+`,
 };
 
 function writeSandbox(sandbox) {
@@ -285,8 +324,8 @@ function tsserverDiagnostics(sandbox, file) {
 }
 
 // Files opened in tsserver, the expected plugin-diagnostic count, and (for the
-// failing convertModule case) the message fragments that prove the diagnostic
-// names the same provider and token Nest would fail on at bootstrap.
+// failing cases) the message fragments that prove the diagnostic names the
+// same provider and token Nest would fail on at bootstrap.
 const TSSERVER_CASES = [
 	{ rel: 'src/bad.module.ts', expected: 1 },
 	{ rel: 'src/good.module.ts', expected: 0 },
@@ -296,6 +335,12 @@ const TSSERVER_CASES = [
 		includes: ['CACHE', 'ReportService'],
 	},
 	{ rel: 'src/convert-good.module.ts', expected: 0 },
+	{ rel: 'src/useexisting-good.module.ts', expected: 0 },
+	{
+		rel: 'src/useexisting-bad.module.ts',
+		expected: 1,
+		includes: ['PrivateLogger', 'LOGGER'],
+	},
 ];
 
 async function checkTsserver(sandbox) {
@@ -318,7 +363,10 @@ async function checkTsserver(sandbox) {
 		}
 		code ??= plugin[0]?.code;
 	}
-	return 'bad=1, good=0, convert-bad=1, convert-good=0 (code ' + code + ')';
+	const counts = TSSERVER_CASES.map((c) =>
+		`${path.basename(c.rel, '.ts')}=${c.expected}`,
+	).join(', ');
+	return `${counts} (code ${code})`;
 }
 
 // The build-time face of the same engine (issue #23): the tsserver plugin only
@@ -353,20 +401,34 @@ function checkCli(sandbox) {
 		);
 	}
 	const errorLines = out.split('\n').filter((l) => l.includes('error TS6130'));
-	// `bad.module.ts(` must not match inside `convert-bad.module.ts(` — the
-	// leading character class keeps the two fixtures apart.
+	// `bad.module.ts(` must not match inside `convert-bad.module.ts(` or
+	// `useexisting-bad.module.ts(` — the leading character class keeps the
+	// fixtures apart.
 	const plainBad = errorLines.filter((l) => /(^|[^-])bad\.module\.ts\(/.test(l));
 	const convertBad = errorLines.filter((l) =>
 		l.includes('convert-bad.module.ts('),
 	);
+	const useExistingBad = errorLines.filter((l) =>
+		l.includes('useexisting-bad.module.ts('),
+	);
 	const good = errorLines.filter((l) => /(^|[^-])good\.module\.ts\(/.test(l));
-	if (plainBad.length !== 1 || convertBad.length !== 1 || good.length !== 0) {
+	if (
+		plainBad.length !== 1 ||
+		convertBad.length !== 1 ||
+		useExistingBad.length !== 1 ||
+		good.length !== 0 ||
+		errorLines.length !== 3
+	) {
 		throw new Error(`unexpected CLI diagnostics:\n${out}`);
 	}
-	if (!out.includes('Clock') || !out.includes('CACHE')) {
+	if (
+		!out.includes('Clock') ||
+		!out.includes('CACHE') ||
+		!out.includes('PrivateLogger')
+	) {
 		throw new Error(`CLI output misses the token names:\n${out}`);
 	}
-	return 'exit=1, bad+convert-bad reported, good clean';
+	return 'exit=1, bad+convert-bad+useexisting-bad reported, good clean';
 }
 
 // --- runner ------------------------------------------------------------------

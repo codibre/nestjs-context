@@ -97,6 +97,28 @@ const sharedFiles = {
 `,
 	'src/types.ts': `export class Clock {}
 `,
+	'src/app-logger.module.ts': `import { Module } from './decorators';
+
+export class AppLogger {}
+
+@Module({ providers: [AppLogger], exports: [AppLogger] })
+export class AppLoggerModule {}
+`,
+	'src/useexisting-good.module.ts': `import { Module } from './decorators';
+import { AppLogger, AppLoggerModule } from './app-logger.module';
+
+export class Handler {
+	constructor(private logger: AppLogger) {}
+}
+
+// #29 regression: cross-module useExisting + direct injection must stay
+// clean under nest build (parity fixture p27).
+@Module({
+	imports: [AppLoggerModule],
+	providers: [Handler, { provide: 'LOGGER', useExisting: AppLogger }],
+})
+export class UseExistingGoodModule {}
+`,
 };
 
 const badModule = `import { Module } from './decorators';

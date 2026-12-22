@@ -748,12 +748,18 @@ function checkModule(
 		if (useExisting) {
 			const key = resolveTokenKey(ts, checker, useExisting);
 			if (key !== undefined && !available.has(key)) {
+				// Nest attributes an unresolvable `useExisting` to the
+				// descriptor's `provide` token — "Nest can't resolve
+				// dependencies of the LOGGER" (parity fixture p28) — not to
+				// the descriptor kind. Name the same provider the runtime
+				// names; fall back to the kind when no `provide` is present.
+				const provideNode = descriptorInit(descriptor, 'provide', ts);
 				pushMissing(
 					ts,
 					sf,
 					el,
 					tokenDisplayName(useExisting, ts),
-					'useExisting',
+					provideNode ? tokenDisplayName(provideNode, ts) : 'useExisting',
 					diagnostics,
 				);
 			}
